@@ -49,6 +49,7 @@
     <!-- The speech model, in setup and in Dictation -->
     <string name="model_title">Speech model</string>
     <string name="model_ready">Runs on this phone, even offline</string>
+    <string name="model_tinyasr_ready" translatable="false">tinyasr · Português · Offline</string>
     <string name="model_available">Using the smaller built-in model</string>
     <string name="model_stopped">Download stopped. Using the smaller built-in model.</string>
     <string name="model_no_connection">No connection. Using the smaller built-in model.</string>
