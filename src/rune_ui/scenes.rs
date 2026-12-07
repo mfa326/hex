@@ -1020,6 +1020,7 @@ pub(super) const SCENES: &[Scene] = &[
         crate::desktop::i18n::apply(Some("pt"));
         ui.settings.labs.spoken_formatting = true;
         ui.settings.labs.spoken_symbols = true;
+        ui.settings.paste_with_shift = false;
         ui.labs_open = true;
         ui.lab_store.group = Some(crate::labs::Group::Output);
         ui.lab_store.tab = labs::Tab::On;
