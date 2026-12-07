@@ -120,7 +120,8 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val replacements: List<WordReplacement> = emptyList(),
                                    /** Labs › Automatic listens for the language's candidates, [spoken] first: empty unless
                                     * Automatic is chosen with the lab on. One candidate decodes as the lab off does. */
-                                   val candidates: List<DictationLanguage> = emptyList()) {
+                                   val candidates: List<DictationLanguage> = emptyList(),
+                                   val spokenReais: Boolean = false) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -216,6 +217,9 @@ internal class SpeechPreferences(private val context: Context) {
     var spokenPunctuation: Boolean
         get() = prefs.getBoolean("spokenPunctuation", true)
         set(value) { prefs.edit().putBoolean("spokenPunctuation", value).apply() }
+    var spokenReais: Boolean
+        get() = prefs.getBoolean("spokenReais", false)
+        set(value) { prefs.edit().putBoolean("spokenReais", value).apply() }
     // Custom vocabulary: names and terms spelled your way, kept even while the switch is off.
     var customVocabulary: Boolean
         get() = prefs.getBoolean("customVocabulary", false)
@@ -269,6 +273,6 @@ internal class SpeechPreferences(private val context: Context) {
         val vocabulary = forcedSpellings(terms, learned, learnFixes, translated)
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             vocabulary, fastEnglish, learned, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
-            if (customVocabulary) wordReplacements else emptyList(), candidates)
+            if (customVocabulary) wordReplacements else emptyList(), candidates, spokenReais)
     }
 }

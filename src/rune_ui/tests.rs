@@ -4334,6 +4334,13 @@ fn check_golden(scene: &str, dark: bool, size: (f32, f32)) {
     check_render(scene, dark, render(scene, dark, size));
 }
 
+#[test]
+fn golden_windows_labs_portuguese() {
+    for dark in [false, true] {
+        check_golden("windows-labs-portuguese", dark, PANE_SIZE);
+    }
+}
+
 fn check_render(scene: &str, dark: bool, pixels: Option<(u32, u32, Vec<u8>)>) {
     let name = format!("{scene}-{}", if dark { "dark" } else { "light" });
     let Some((width, height, pixels)) = pixels else {

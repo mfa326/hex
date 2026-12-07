@@ -47,6 +47,7 @@ pub(crate) mod service;
 pub(crate) mod short_terms;
 pub(crate) mod signature;
 pub(crate) mod spoken_formatting;
+mod spoken_reais;
 pub(crate) mod spoken_symbols;
 pub(crate) mod stop_phrase;
 pub(crate) mod style;

@@ -1,4 +1,9 @@
 <resources>
+    <string name="dictation_spoken_punctuation">Pontuação falada</string>
+    <string name="dictation_spoken_punctuation_detail">Diga “comma” ou “question mark” para inserir o sinal</string>
+    <string name="dictation_spoken_punctuation_detail_pt">Diga “vírgula” ou “ponto de interrogação” para inserir o sinal</string>
+    <string name="spoken_reais">Valores falados em reais</string>
+    <string name="spoken_reais_detail">Escreve “quinze reais e quarenta centavos” como R$ 15,40</string>
     <string name="live_preview">Prévia ao vivo</string>
     <string name="live_preview_off">Sem prévia</string>
     <string name="live_preview_one_line">Uma linha</string>

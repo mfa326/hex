@@ -98,6 +98,9 @@
     <string name="dictation_format_lists_detail">Say “first, second” or “bullet” for a list</string>
     <string name="dictation_spoken_punctuation">Spoken punctuation</string>
     <string name="dictation_spoken_punctuation_detail">Say “comma” or “question mark” for the mark</string>
+    <string name="dictation_spoken_punctuation_detail_pt">Say “vírgula” or “ponto de interrogação” for the mark</string>
+    <string name="spoken_reais">Spoken amounts in reais</string>
+    <string name="spoken_reais_detail">Write “quinze reais e quarenta centavos” as R$ 15,40</string>
     <string name="dictation_end_with_period">End with a period</string>
     <string name="dictation_end_with_period_detail">Off drops the final period, keeps ? and !</string>
     <string name="settings_translate">Translate what I say</string>

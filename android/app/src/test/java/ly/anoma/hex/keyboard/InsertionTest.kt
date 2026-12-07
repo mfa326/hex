@@ -644,6 +644,30 @@ class InsertionTest {
         assertEquals("o ônibus", SpokenText.continuing("O ônibus", "e", "pt"))
         assertEquals("Maria chegou", SpokenText.continuing("Maria chegou", "e", "pt"))
     }
+
+    @Test fun spokenReaisFormatsOnlyExplicitAmountsWithTheLabOn() {
+        val options = SpeechOptions(Style.Casual, DictationLanguage.Portuguese, clean = false, translate = false,
+            spokenReais = true)
+        for ((text, expected) in listOf(
+            "Custa quinze reais e quarenta centavos" to "custa R$ 15,40",
+            "Um real e um centavo" to "R$ 1,01",
+            "mil duzentos e trinta e quatro reais" to "R$ 1.234,00",
+            "dois milhões e três mil reais" to "R$ 2.003.000,00",
+            "15 reais e 4 centavos" to "R$ 15,04",
+            "1.234,5 reais" to "R$ 1.234,50",
+            "dois vírgula cinco reais" to "R$ 2,50",
+            "dois vírgula zero cinco reais" to "R$ 2,05",
+            "isto é real" to "isto é real",
+            "R$ 15,40" to "R$ 15,40",
+            "quinze reais e cento e vinte centavos" to "quinze reais e cento e vinte centavos",
+        )) {
+            assertEquals(text, expected, SpokenText.format(text, options))
+        }
+        val raw = "quinze reais e quarenta centavos"
+        assertEquals(raw, SpokenText.format(raw, options.copy(spokenReais = false)))
+        assertEquals(raw, SpokenText.format(raw, options.copy(style = Style.Verbatim)))
+        assertEquals(raw, SpokenText.format(raw, options.copy(spoken = DictationLanguage.English)))
+    }
     @Test fun setupSaysWhichLanguageAutomaticDictatesAndWhy() {
         fun phone(vararg tags: String) = phoneLanguage(null, null, tags.map { Locale.forLanguageTag(it) })
         assertEquals(PhoneLanguage(DictationLanguage.English), phone("en-US"))

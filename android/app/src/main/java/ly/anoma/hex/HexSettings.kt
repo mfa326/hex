@@ -163,6 +163,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val endWithPeriod = remember(revision) { speech.endWithPeriod }
     val formatLists = remember(revision) { speech.formatLists }
     val spokenPunctuation = remember(revision) { speech.spokenPunctuation }
+    val spokenReais = remember(revision) { speech.spokenReais }
     val customVocabulary = remember(revision) { speech.customVocabulary }
     // An import or its Undo changes the terms under the editor, so it reloads them.
     val words = remember(context) { WordsStore(context) }
@@ -365,7 +366,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 lowercase) { speech.lowercase = it }
                             Rule(); Toggle(stringResource(R.string.dictation_format_lists), stringResource(R.string.dictation_format_lists_detail),
                                 formatLists) { speech.formatLists = it }
-                            Rule(); Toggle(stringResource(R.string.dictation_spoken_punctuation), stringResource(R.string.dictation_spoken_punctuation_detail),
+                            val punctuationExamples = if (automatic == DictationLanguage.Portuguese)
+                                R.string.dictation_spoken_punctuation_detail_pt else R.string.dictation_spoken_punctuation_detail
+                            Rule(); Toggle(stringResource(R.string.dictation_spoken_punctuation), stringResource(punctuationExamples),
                                 spokenPunctuation) { speech.spokenPunctuation = it }
                             Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
                                 endWithPeriod) { speech.endWithPeriod = it }
@@ -589,6 +592,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label(stringResource(R.string.labs_output), muted = true, size = 14,
                                 mod = Modifier.padding(start = 16.dp))
                             Card {
+                                if (automatic == DictationLanguage.Portuguese || listening && DictationLanguage.Portuguese in automaticChoices) {
+                                    Toggle(stringResource(R.string.spoken_reais), stringResource(R.string.spoken_reais_detail),
+                                        spokenReais, noteLines = Int.MAX_VALUE) { speech.spokenReais = it }
+                                    Rule()
+                                }
                                 Toggle(stringResource(R.string.signature), stringResource(R.string.signature_detail),
                                     signature) { speech.signature = it }
                                 if (signature) {
