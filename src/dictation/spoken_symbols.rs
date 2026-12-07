@@ -76,14 +76,10 @@ pub fn apply(transcript: &str, portuguese: bool) -> String {
                     symbol_at(PORTUGUESE, &chars, index, fold_portuguese)
             {
                 if portuguese_command(&chars[..index], &chars[end..], symbol, join) {
-                    trim_end_with(&mut out, floor, |c| {
-                        matches!(c, ',' | '.' | ';' | ':' | '?' | '!')
-                    });
+                    trim_end_with(&mut out, floor, model_punctuation);
                     let end = chars[end..]
                         .iter()
-                        .take_while(|&&c| {
-                            is_space(c) || matches!(c, ',' | '.' | ';' | ':' | '?' | '!')
-                        })
+                        .take_while(|&&c| is_space(c) || model_punctuation(c))
                         .count()
                         + end;
                     index = emit(&mut out, &mut floor, symbol, join, &chars, end);
@@ -149,7 +145,7 @@ fn symbol_at(
 fn portuguese_command(before: &[char], after: &[char], symbol: char, join: Join) -> bool {
     let before_end = before
         .iter()
-        .rposition(|&c| !is_space(c) && !matches!(c, ',' | '.'))
+        .rposition(|&c| !is_space(c) && !model_punctuation(c))
         .map_or(0, |index| index + 1);
     let before = &before[..before_end];
     let before_start = before
@@ -240,6 +236,10 @@ fn is_space(c: char) -> bool {
     c.is_whitespace() && c != '\n'
 }
 
+fn model_punctuation(c: char) -> bool {
+    matches!(c, ',' | '.' | ';' | ':' | '?' | '!' | '…')
+}
+
 /// Removes trailing spaces and model commas, never below `floor`.
 fn trim_end(out: &mut String, floor: usize) {
     trim_end_with(out, floor, |c| c == ',');
@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn portuguese_commands_leave_literal_punctuation_names_alone() {
+    fn portuguese_commands_handle_model_punctuation_and_literal_names() {
         for text in [
             "Faltou uma vírgula.",
             "Chegamos ao ponto final da viagem.",
@@ -340,6 +340,7 @@ mod tests {
             super::apply("Chego amanhã. PONTO DE INTERROGACAO? até logo", true),
             "Chego amanhã? Até logo"
         );
+        assert_eq!(super::apply("Enfim… reticências…", true), "Enfim…");
     }
 
     #[test]
