@@ -4,9 +4,11 @@ import android.app.LocaleManager
 import android.content.Context
 import android.content.res.Resources
 import android.os.Build
+import ly.anoma.hex.BuildConfig
 import java.util.Locale
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
+internal enum class LivePreview(val key: String) { Off("off"), OneLine("one-line"), Dedicated("dedicated") }
 /** A keyboard layout's language: its keys, accents and typing model. Dictation languages are
  * [DictationLanguage]; a language can be dictated without a layout of its own, and a layout can have keys
  * without a typing model of its own yet ([hasModel] false): Русский's ЙЦУКЕН types its letters as tapped. */
@@ -147,8 +149,10 @@ internal class SpeechPreferences(private val context: Context) {
     // Null means Automatic; never save the resolved locale over that choice. A language picked by hand is also kept as
     // "picked": Labs › Automatic listens for the language counts it once Automatic is chosen again.
     var language: DictationLanguage?
-        get() = DictationLanguage.matching(prefs.getString("spoken", null))
+        get() = if (BuildConfig.TINY_ASR_PORTUGUESE) DictationLanguage.Portuguese
+            else DictationLanguage.matching(prefs.getString("spoken", null))
         set(value) {
+            if (BuildConfig.TINY_ASR_PORTUGUESE) return
             val edit = prefs.edit().putString("spoken", value?.code)
             if (value != null) edit.putString("picked", value.code)
             edit.apply()
@@ -167,8 +171,19 @@ internal class SpeechPreferences(private val context: Context) {
             .copy(listensAmong = candidates.takeIf { it.size > 1 } ?: emptyList())
     // Labs › Automatic listens for the language, off by default.
     var listenForLanguage: Boolean
-        get() = prefs.getBoolean("listenForLanguage", false)
+        get() = !BuildConfig.TINY_ASR_PORTUGUESE && prefs.getBoolean("listenForLanguage", false)
         set(value) { prefs.edit().putBoolean("listenForLanguage", value).apply() }
+    var livePreview: LivePreview
+        get() {
+            if (!BuildConfig.TINY_ASR_PORTUGUESE) return LivePreview.Off
+            val key = prefs.getString("livePreviewMode", null)
+            return LivePreview.entries.firstOrNull { it.key == key }
+                ?: if (key == null && prefs.getBoolean("livePreview", false)) LivePreview.Dedicated else LivePreview.Off
+        }
+        set(value) {
+            prefs.edit().putString("livePreviewMode", value.key)
+                .putBoolean("livePreview", value != LivePreview.Off).apply()
+        }
     /** What Automatic chooses among, whether or not it is the language chosen now: [automaticLanguage] alone with the
      * lab off. */
     val automaticCandidates: List<DictationLanguage>
@@ -183,7 +198,7 @@ internal class SpeechPreferences(private val context: Context) {
         get() = prefs.getBoolean("clean", false)
         set(value) { prefs.edit().putBoolean("clean", value).apply() }
     var translation: Boolean
-        get() = prefs.getBoolean("translation", false)
+        get() = !BuildConfig.TINY_ASR_PORTUGUESE && prefs.getBoolean("translation", false)
         set(value) { prefs.edit().putBoolean("translation", value).apply() }
     // Settings › Dictation › Lowercase: everything dictation writes, after the style.
     var lowercase: Boolean
@@ -214,7 +229,7 @@ internal class SpeechPreferences(private val context: Context) {
         set(value) { prefs.edit().putString("wordReplacements", WordReplacements.encode(WordReplacements.valid(value))).apply() }
     // Labs › Faster English dictation, off by default: English dictations use the downloaded faster model once it is there.
     var fastEnglish: Boolean
-        get() = prefs.getBoolean("fastEnglish", false)
+        get() = !BuildConfig.TINY_ASR_PORTUGUESE && prefs.getBoolean("fastEnglish", false)
         set(value) { prefs.edit().putBoolean("fastEnglish", value).apply() }
     // Faster English dictation turned off by hand (its switch or Delete download): Labs › Pick the English model for this
     // phone never turns it on again. Kept when that lab goes off.
@@ -223,7 +238,7 @@ internal class SpeechPreferences(private val context: Context) {
         set(value) { prefs.edit().putBoolean("fastEnglishOffByHand", value).apply() }
     // Labs › Pick the English model for this phone, off by default (ModelChoice).
     var pickModel: Boolean
-        get() = prefs.getBoolean("pickModel", false)
+        get() = !BuildConfig.TINY_ASR_PORTUGUESE && prefs.getBoolean("pickModel", false)
         set(value) { prefs.edit().putBoolean("pickModel", value).apply() }
     // Labs › Learn from my fixes: learn from dictation edits and apply what was learned, off by default.
     var learnFixes: Boolean

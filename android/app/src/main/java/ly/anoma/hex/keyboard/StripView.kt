@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import ly.anoma.hex.R
+import ly.anoma.hex.speech.DictationPreview
 import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.typing.Suggestion
 import ly.anoma.hex.useInter
@@ -100,6 +101,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
 
     private val well = FrameLayout(context)
     private val scope = DotScopeView(context)
+    private val previewLine = DictationPreviewCaption(context, oneLine = true)
     private val cancelKey = FrameLayout(context)
     private val hexKey = FrameLayout(context)
     private val hexFace = View(context)
@@ -241,6 +243,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         well.background = shape(color(R.color.sheet), pill / 2f)
         well.clipToOutline = true
         well.addView(scope, LayoutParams(-1, -1).apply { marginStart = dp(10); marginEnd = dp(10) })
+        well.addView(previewLine, LayoutParams(-1, -1))
         // TalkBack says "Recording" as the bar appears and "Transcribing" when it changes (a live region:
         // a pane title would stay behind as the keyboard window's name).
         scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -504,6 +507,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val wasIdle = idleRow.visibility == VISIBLE
         idle = phase == SpeechPhase.Idle
         val processing = phase == SpeechPhase.Transcribing
+        if (phase != SpeechPhase.Listening) showPreview(null)
         if (!menuVisible) { statusText.isClickable = false; menuKey.text = context.getString(R.string.keyboard_menu_open); statusText.text = hint }
         if (idle != wasIdle) showIdle(idle)
         spinner.visibility = if (processing) VISIBLE else GONE
@@ -521,6 +525,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     /** Before [status]: this phase's hint and whether it is idle, so the caller can close the menu first. */
     fun prepare(phase: SpeechPhase, hint: String) { this.hint = hint; idle = phase == SpeechPhase.Idle }
     fun setLevel(value: Float) = scope.push(value)
+    fun showPreview(preview: DictationPreview?) {
+        previewLine.show(preview)
+        scope.visibility = if (previewLine.visibility == VISIBLE) INVISIBLE else VISIBLE
+    }
 
     /** Idle: suggestions and the Hex mark. Dictating: the mark is ✓ and the well grows out of it, leftwards (or
      * rightwards with the Hex key on the left). */

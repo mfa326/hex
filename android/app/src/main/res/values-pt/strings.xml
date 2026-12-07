@@ -1,0 +1,6 @@
+<resources>
+    <string name="live_preview">Prévia ao vivo</string>
+    <string name="live_preview_off">Sem prévia</string>
+    <string name="live_preview_one_line">Uma linha</string>
+    <string name="live_preview_dedicated">Faixa dedicada</string>
+</resources>

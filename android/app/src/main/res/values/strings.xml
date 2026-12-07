@@ -49,6 +49,7 @@
     <!-- The speech model, in setup and in Dictation -->
     <string name="model_title">Speech model</string>
     <string name="model_ready">Runs on this phone, even offline</string>
+    <string name="model_tinyasr_ready" translatable="false">tinyasr · Português · Offline</string>
     <string name="model_available">Using the smaller built-in model</string>
     <string name="model_stopped">Download stopped. Using the smaller built-in model.</string>
     <string name="model_no_connection">No connection. Using the smaller built-in model.</string>
@@ -153,6 +154,10 @@
     <string name="labs_dictation">Dictation</string>
     <!-- Labs › Dictation › Faster English dictation. Never name a speech engine or model in these. %1$d: the download's
          size in MB (ModelStore.english). -->
+    <string name="live_preview">Live preview</string>
+    <string name="live_preview_off">No preview</string>
+    <string name="live_preview_one_line">One line</string>
+    <string name="live_preview_dedicated">Dedicated row</string>
     <string name="fast_english">Faster English dictation</string>
     <string name="fast_english_detail">Several times faster after a one-time %1$d MB download. Other languages are unchanged.</string>
     <string name="fast_english_download">Download %1$d MB</string>

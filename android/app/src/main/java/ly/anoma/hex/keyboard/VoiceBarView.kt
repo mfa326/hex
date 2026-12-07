@@ -13,6 +13,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import ly.anoma.hex.R
+import ly.anoma.hex.speech.DictationPreview
+import ly.anoma.hex.speech.LivePreview
 import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.useInter
 import kotlin.math.roundToInt
@@ -31,6 +33,9 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
     private val pill = px(KeyboardMetrics.PILL)
     private val scope = DotScopeView(context)
     private val statusText = TextView(context)
+    private val previewText = DictationPreviewView(context)
+    private val previewLine = DictationPreviewCaption(context, oneLine = true)
+    private var previewMode = LivePreview.Off
     private val check = ImageView(context)
     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
     private val cancelKey = FrameLayout(context).apply {
@@ -56,7 +61,7 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
     }
 
     init {
-        orientation = HORIZONTAL
+        orientation = VERTICAL
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(context.getColor(R.color.keyboard))
@@ -83,19 +88,32 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
         }
         well.addView(statusText, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
         well.addView(scope, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) })
-        addView(cancelKey, LayoutParams(dp(40), pill))
-        addView(well, LayoutParams(0, pill, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
-        addView(doneKey, LayoutParams(dp(40), pill))
+        well.addView(previewLine, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        val controls = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(cancelKey, LayoutParams(dp(40), pill))
+            addView(well, LayoutParams(0, pill, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
+            addView(doneKey, LayoutParams(dp(40), pill))
+        }
+        addView(previewText, LayoutParams(LayoutParams.MATCH_PARENT, previewText.previewHeight).apply {
+            bottomMargin = dp(8)
+        })
+        addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, pill))
         status(SpeechPhase.Idle, context.getString(if (collapsed) R.string.voice_bar_hint else R.string.voice_only_hint))
     }
 
     /** [message] in the well, with the level while [phase] records and a spinner while it transcribes.
      * ✓ waits only while transcribing: idle it starts a dictation, so a blocked or failed start can retry. */
-    fun status(phase: SpeechPhase, message: String) {
+    fun status(phase: SpeechPhase, message: String, livePreview: LivePreview = LivePreview.Off) {
         statusText.text = message
         statusText.contentDescription = message
         val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
-        scope.visibility = if (recording) VISIBLE else GONE
+        previewMode = if (recording) livePreview else LivePreview.Off
+        previewText.reserve(previewMode == LivePreview.Dedicated)
+        if (previewMode != LivePreview.OneLine || phase != SpeechPhase.Listening) previewLine.show(null)
+        statusText.visibility = if (previewLine.visibility == VISIBLE) GONE else VISIBLE
+        scope.visibility = if (recording && previewLine.visibility != VISIBLE) VISIBLE else GONE
         if (!recording) scope.clear()
         check.visibility = if (phase == SpeechPhase.Transcribing) GONE else VISIBLE
         // The collapsed bar starts nothing by itself: idle, its key is the Hex key that starts a dictation.
@@ -106,6 +124,18 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
             else -> R.string.keyboard_hex
         })
         spinner.visibility = if (phase == SpeechPhase.Transcribing) VISIBLE else GONE
+    }
+
+    fun showPreview(preview: DictationPreview?) {
+        when (previewMode) {
+            LivePreview.Off -> Unit
+            LivePreview.Dedicated -> previewText.show(preview)
+            LivePreview.OneLine -> {
+                previewLine.show(preview)
+                statusText.visibility = if (previewLine.visibility == VISIBLE) GONE else VISIBLE
+                scope.visibility = statusText.visibility
+            }
+        }
     }
 
     fun setLevel(value: Float) = scope.push(value)
