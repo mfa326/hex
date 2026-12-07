@@ -10,8 +10,11 @@ import android.widget.LinearLayout
 import androidx.core.view.children
 import androidx.core.view.doOnPreDraw
 import ly.anoma.hex.R
+import ly.anoma.hex.speech.DictationPreview
+import ly.anoma.hex.speech.LivePreview
 import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.typing.Suggestion
+import kotlin.math.roundToInt
 
 /** The keyboard's root view: the strip, then the keys or the Hex menu in their place. */
 internal class KeyboardView(context: Context, private val ime: HexKeyboard) : LinearLayout(context), KeyboardSurface {
@@ -21,6 +24,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
     /** The rows' height these keys were built at (Settings › Keyboard › Height on this screen). */
     private val size = KeySize.of(resources, ime.feedback.height)
     private val strip = StripView(context, ime, this)
+    private val previewText = DictationPreviewView(context)
     private val keys = KeyPlaneView(context, ime, this, feedback, size)
     private val menu: SpeechMenu
     private var phase = SpeechPhase.Idle
@@ -45,6 +49,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
             insets
         }
         setBackgroundColor(context.getColor(R.color.keyboard))
+        val previewMargin = (KeyboardMetrics.SIDE * resources.displayMetrics.density).roundToInt()
+        addView(previewText, LayoutParams(LayoutParams.MATCH_PARENT, previewText.previewHeight).apply {
+            marginStart = previewMargin
+            marginEnd = previewMargin
+            topMargin = previewMargin
+        })
         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         menu = SpeechMenu(context, ime, strip::title, ::closeMenu).apply { visibility = GONE }
@@ -129,6 +139,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
     /** [note]: [hint] is a dictation's note, not the idle hint. */
     fun status(phase: SpeechPhase, hint: String, note: Boolean = false) {
         cue(this.phase, phase); this.phase = phase
+        val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
+        previewText.reserve(recording && ime.livePreview == LivePreview.Dedicated)
         val idle = phase == SpeechPhase.Idle
         strip.prepare(phase, hint)
         if (!idle) { heldAt = null; closeMenu() }
@@ -136,6 +148,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
         // Keep the snapshotted paste language visible until this dictation has finished.
         if (idle) keys.refreshSpace()
         strip.update()
+    }
+
+    fun showPreview(preview: DictationPreview?) {
+        when (ime.livePreview) {
+            LivePreview.Off -> Unit
+            LivePreview.OneLine -> strip.showPreview(preview)
+            LivePreview.Dedicated -> previewText.show(preview)
+        }
     }
     /** iPhone Hex's light tap as dictation starts; as the microphone closes (done, cancelled or failed), a
      * lighter tick that iPhone Hex doesn't have, so someone using TalkBack, which is quiet while Hex records,

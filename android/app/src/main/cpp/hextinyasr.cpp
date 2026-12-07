@@ -5,8 +5,35 @@
 #include <cstring>
 #include <memory>
 #include <vector>
+#include <time.h>
 
 #include "tinyasr.h"
+
+namespace {
+    jbyteArray utf8(JNIEnv *env, const char *json) {
+        if (!json) return nullptr;
+        const auto size = static_cast<jsize>(std::strlen(json));
+        auto bytes = env->NewByteArray(size);
+        if (bytes) env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(json));
+        return bytes;
+    }
+
+    std::vector<float> audio_samples(JNIEnv *env, jshortArray pcm, jint count) {
+        if (count <= 0 || count > env->GetArrayLength(pcm)) return {};
+        std::vector<float> audio(count);
+        auto *samples = env->GetShortArrayElements(pcm, nullptr);
+        if (!samples) return {};
+        for (int i = 0; i < count; ++i) audio[i] = samples[i] / 32768.0f;
+        env->ReleaseShortArrayElements(pcm, samples, JNI_ABORT);
+        return audio;
+    }
+
+    double monotonic_seconds() {
+        timespec now{};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return now.tv_sec + now.tv_nsec / 1e9;
+    }
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_ly_anoma_hex_speech_TinyAsr_load(JNIEnv *env, jobject, jobject assets) {
@@ -46,27 +73,36 @@ Java_ly_anoma_hex_speech_TinyAsr_free(JNIEnv *, jobject, jlong handle) {
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_ly_anoma_hex_speech_TinyAsr_openFile(JNIEnv *env, jobject, jlong handle, jshortArray pcm, jint count) {
-    if (count <= 0 || count > env->GetArrayLength(pcm)) return 0;
-    std::vector<float> audio(count);
-    auto *samples = env->GetShortArrayElements(pcm, nullptr);
-    if (!samples) return 0;
-    for (int i = 0; i < count; ++i) audio[i] = samples[i] / 32768.0f;
-    env->ReleaseShortArrayElements(pcm, samples, JNI_ABORT);
+    auto audio = audio_samples(env, pcm, count);
+    if (audio.empty()) return 0;
     return reinterpret_cast<jlong>(tinyasr_file_new(
         reinterpret_cast<tinyasr_models *>(handle), audio.data(), audio.size(), "pt", 4));
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_ly_anoma_hex_speech_TinyAsr_next(JNIEnv *env, jobject, jlong file) {
-    const char *json = tinyasr_file_next(reinterpret_cast<tinyasr_file *>(file));
-    if (!json) return nullptr;
-    const auto size = static_cast<jsize>(std::strlen(json));
-    auto bytes = env->NewByteArray(size);
-    if (bytes) env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(json));
-    return bytes;
+    return utf8(env, tinyasr_file_next(reinterpret_cast<tinyasr_file *>(file)));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_ly_anoma_hex_speech_TinyAsr_closeFile(JNIEnv *, jobject, jlong file) {
     tinyasr_file_free(reinterpret_cast<tinyasr_file *>(file));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_ly_anoma_hex_speech_TinyAsr_openSession(JNIEnv *, jobject, jlong handle) {
+    return reinterpret_cast<jlong>(tinyasr_session_new(
+        reinterpret_cast<tinyasr_models *>(handle), "pt", "pt", monotonic_seconds, 1, 1));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_ly_anoma_hex_speech_TinyAsr_feedSession(JNIEnv *env, jobject, jlong session, jshortArray pcm) {
+    auto audio = audio_samples(env, pcm, env->GetArrayLength(pcm));
+    if (audio.empty()) return nullptr;
+    return utf8(env, tinyasr_session_push(reinterpret_cast<tinyasr_session *>(session), audio.data(), audio.size()));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ly_anoma_hex_speech_TinyAsr_closeSession(JNIEnv *, jobject, jlong session) {
+    tinyasr_session_free(reinterpret_cast<tinyasr_session *>(session));
 }

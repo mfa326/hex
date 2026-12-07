@@ -67,9 +67,9 @@ private enum class Page(val title: Int) {
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
-    HoldDelays(R.string.hold_delay), Sounds(R.string.dictation_sound);
+    HoldDelays(R.string.hold_delay), Sounds(R.string.dictation_sound), Preview(R.string.live_preview);
     val parent get() = when (this) {
-        Diagnostics, KeyColors, HoldDelays, Sounds -> Labs
+        Diagnostics, KeyColors, HoldDelays, Sounds, Preview -> Labs
         Language, Styles, Replacements, WordsFile -> Dictation
         Layout, Height -> Keyboard
         Policy, Licences -> Privacy
@@ -84,6 +84,12 @@ internal val Style.label get() = when (this) {
     Style.Casual -> R.string.style_casual
     Style.Notes -> R.string.style_notes
     Style.Verbatim -> R.string.style_verbatim
+}
+
+internal val LivePreview.label get() = when (this) {
+    LivePreview.Off -> R.string.live_preview_off
+    LivePreview.OneLine -> R.string.live_preview_one_line
+    LivePreview.Dedicated -> R.string.live_preview_dedicated
 }
 
 /** A Settings › Keyboard › Height step's name, as Gboard names its keyboard heights. */
@@ -143,6 +149,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     // What Automatic dictates in: one language, or with Labs › Automatic listens for the language those it chooses among.
     val automaticChoices = remember(revision, LocalConfiguration.current) { speech.automaticCandidates }
     val listenForLanguage = remember(revision) { speech.listenForLanguage }
+    val livePreview = remember(revision) { speech.livePreview }
     val selectedLanguage = remember(revision) { speech.language }
     val listening = selectedLanguage == null && automaticChoices.size > 1
     val languageList = automaticChoices.joinToString(stringResource(R.string.language_list_separator)) { it.label }
@@ -475,6 +482,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label(stringResource(R.string.labs_dictation), muted = true, size = 14,
                                 mod = Modifier.padding(start = 16.dp))
                             Card {
+                                if (BuildConfig.TINY_ASR_PORTUGUESE) {
+                                    Entry(stringResource(R.string.live_preview), value = stringResource(livePreview.label),
+                                        action = { open(Page.Preview) })
+                                    Rule()
+                                }
                                 if (!BuildConfig.TINY_ASR_PORTUGUESE) {
                                     val size = ModelStore.english.megabytes
                                     // Its line says what the download is and what stays as it was, and is never cut off, however
@@ -788,6 +800,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }
                     }
                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
+                    Page.Preview -> Card {
+                        LivePreview.entries.forEachIndexed { i, mode ->
+                            if (i != 0) Rule()
+                            Entry(stringResource(mode.label), value = if (mode == livePreview) "✓" else "",
+                                action = { speech.livePreview = mode; open(Page.Labs) })
+                        }
+                    }
                     Page.Styles -> Card {
                         Style.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()

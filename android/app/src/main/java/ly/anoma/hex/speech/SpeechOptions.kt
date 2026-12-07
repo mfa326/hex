@@ -8,6 +8,7 @@ import ly.anoma.hex.BuildConfig
 import java.util.Locale
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
+internal enum class LivePreview(val key: String) { Off("off"), OneLine("one-line"), Dedicated("dedicated") }
 /** A keyboard layout's language: its keys, accents and typing model. Dictation languages are
  * [DictationLanguage]; a language can be dictated without a layout of its own, and a layout can have keys
  * without a typing model of its own yet ([hasModel] false): Русский's ЙЦУКЕН types its letters as tapped. */
@@ -172,6 +173,17 @@ internal class SpeechPreferences(private val context: Context) {
     var listenForLanguage: Boolean
         get() = !BuildConfig.TINY_ASR_PORTUGUESE && prefs.getBoolean("listenForLanguage", false)
         set(value) { prefs.edit().putBoolean("listenForLanguage", value).apply() }
+    var livePreview: LivePreview
+        get() {
+            if (!BuildConfig.TINY_ASR_PORTUGUESE) return LivePreview.Off
+            val key = prefs.getString("livePreviewMode", null)
+            return LivePreview.entries.firstOrNull { it.key == key }
+                ?: if (key == null && prefs.getBoolean("livePreview", false)) LivePreview.Dedicated else LivePreview.Off
+        }
+        set(value) {
+            prefs.edit().putString("livePreviewMode", value.key)
+                .putBoolean("livePreview", value != LivePreview.Off).apply()
+        }
     /** What Automatic chooses among, whether or not it is the language chosen now: [automaticLanguage] alone with the
      * lab off. */
     val automaticCandidates: List<DictationLanguage>

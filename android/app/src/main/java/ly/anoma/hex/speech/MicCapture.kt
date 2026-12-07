@@ -10,6 +10,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,8 +127,16 @@ internal class MicCapture(
     private val meter: (Float) -> Unit,
     /** The text, what was heard, the options it was written with and the field number [start] was given. */
     private val insert: (String, String, SpeechOptions, Int) -> Unit,
+    private val preview: (DictationPreview?) -> Unit = {},
 ) {
-    private class Ticket(val options: SpeechOptions, val field: Int) {
+    private class PreviewFeed(val mode: LivePreview) {
+        val pending = AtomicBoolean()
+        @Volatile var stopped = false
+        var sent = 0
+        var latest = DictationPreview()
+    }
+
+    private class Ticket(val options: SpeechOptions, val field: Int, val preview: PreviewFeed?) {
         val job = jobs.incrementAndGet()
         @Volatile var finish = false
         @Volatile var cancelled = false
@@ -172,11 +182,12 @@ internal class MicCapture(
         private set
     /** Whether a new dictation can start: nothing holds the microphone. */
     val canStart get() = active == null
+    val livePreview get() = active?.preview?.mode ?: LivePreview.Off
 
     /** [field]: the keyboard's number for the field it is spoken in, handed back with the text. */
-    fun start(options: SpeechOptions, field: Int = 0) {
+    fun start(options: SpeechOptions, field: Int = 0, livePreview: LivePreview = LivePreview.Off) {
         if (active != null) return
-        val ticket = Ticket(options, field)
+        val ticket = Ticket(options, field, if (livePreview == LivePreview.Off) null else PreviewFeed(livePreview))
         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
         active = ticket
         publish(SpeechPhase.Opening)
@@ -203,6 +214,7 @@ internal class MicCapture(
         val ticket = active ?: return
         if (ticket.tickAt == 0L) ticket.tickAt = System.nanoTime()
         ticket.finish = true
+        stopPreview(ticket)
         publish(SpeechPhase.Transcribing)
     }
 
@@ -214,6 +226,7 @@ internal class MicCapture(
             // Like the stop sound, only once the start sound has played.
             if (ticket.sounds && ticket.startSounded) DictationSounds.play(SoundCue.Cancel)
             ticket.cancelled = true
+            stopPreview(ticket)
             active = null
             publish(current())
         } else cancel(sound = true)
@@ -233,7 +246,7 @@ internal class MicCapture(
         // A recording counts once its start sound played, like the stop sound; a transcribing one already sounded both.
         val discarded = active?.takeIf { it.startSounded } ?: queue.firstOrNull()
         if (sound && discarded?.sounds == true) DictationSounds.play(SoundCue.Cancel)
-        active?.cancelled = true
+        active?.let { it.cancelled = true; stopPreview(it) }
         active = null
         queue.forEach { it.cancelled = true }
         queue.clear()
@@ -241,7 +254,7 @@ internal class MicCapture(
         publish(SpeechPhase.Idle)
     }
 
-    fun close() { cancel(); recorder.shutdownNow(); transcriber.shutdownNow() }
+    fun close() { cancel(); recorder.shutdownNow(); transcriber.shutdown() }
 
     private fun current() = when {
         active != null -> phase.takeIf { it == SpeechPhase.Opening || it == SpeechPhase.Listening } ?: SpeechPhase.Listening
@@ -257,6 +270,7 @@ internal class MicCapture(
     /** A dictation ends: recording stopped with nothing to transcribe, or its text is ready. */
     private fun complete(ticket: Ticket, note: String? = null, text: String? = null, heard: String? = null,
                          written: SpeechOptions? = null, failed: Boolean = false) = main.post {
+        stopPreview(ticket)
         if (active === ticket) active = null
         if (ticket.cancelled) { publish(current()); return@post }
         ticket.done = true; ticket.note = note; ticket.text = text; ticket.heard = heard; ticket.written = written
@@ -310,6 +324,7 @@ internal class MicCapture(
 
     /** Recording stopped with audio to transcribe: queue it behind earlier dictations. [note] goes with its text. */
     private fun transcribe(ticket: Ticket, pcm: ShortArray, count: Int, note: String?) = main.post {
+        stopPreview(ticket)
         if (active === ticket) active = null
         if (ticket.cancelled) { publish(current()); return@post }
         queue.addLast(ticket)
@@ -339,8 +354,63 @@ internal class MicCapture(
         }
     }
 
+    /** Submits at most one preview batch. A slow preview can stop without dropping any recorded audio. */
+    private fun feedPreview(ticket: Ticket, pcm: ShortArray, count: Int, rate: Int) {
+        val feed = ticket.preview ?: return
+        val start = feed.sent
+        if (feed.stopped || count - start < rate / 5 || !feed.pending.compareAndSet(false, true)) return
+        if (count - start > 2 * rate) {
+            abandonPreview(ticket)
+            return
+        }
+        val end = minOf(count, start + 2 * rate / 5)
+        val batch = pcm.copyOfRange(start, end)
+        feed.sent = end
+        try {
+            transcriber.execute {
+                try {
+                    if (!feed.stopped && !ticket.finish && !ticket.cancelled) {
+                        val text = recognizer.preview(ticket.job, batch, first = start == 0)
+                        if (text == null) {
+                            abandonPreview(ticket)
+                            return@execute
+                        }
+                        if (text != feed.latest) {
+                            feed.latest = text
+                            main.post {
+                                if (active === ticket && !feed.stopped && phase == SpeechPhase.Listening) preview(text)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    abandonPreview(ticket)
+                    return@execute
+                } catch (_: LinkageError) {
+                    abandonPreview(ticket)
+                    return@execute
+                }
+                feed.pending.set(false)
+            }
+        } catch (_: RejectedExecutionException) {
+            // The keyboard closed while a preview batch was being offered.
+        }
+    }
+
+    private fun abandonPreview(ticket: Ticket) = main.post {
+        stopPreview(ticket)
+        if (active === ticket && phase == SpeechPhase.Listening) preview(null)
+    }
+
+    /** Called on the main thread before another dictation can start or this one's final decode is enqueued. */
+    private fun stopPreview(ticket: Ticket) {
+        val feed = ticket.preview ?: return
+        if (feed.stopped) return
+        feed.stopped = true
+        transcriber.execute { recognizer.closePreview(ticket.job) }
+    }
+
     // No audio-focus request, playback stream, device selection or communication mode.
-    // Capture dies before inference starts. No audio or transcript is written to storage.
+    // The microphone closes before final inference starts. No audio or transcript is written to storage.
     @SuppressLint("MissingPermission")
     private fun record(ticket: Ticket) {
         if (ticket.cancelled) return
@@ -393,6 +463,7 @@ internal class MicCapture(
                 if (rms > .004) voiced += n
                 edges.block(count, n, rms > .004)
                 count += n
+                feedPreview(ticket, pcm, count, rate)
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUpdate >= 75) {
                     lastUpdate = now

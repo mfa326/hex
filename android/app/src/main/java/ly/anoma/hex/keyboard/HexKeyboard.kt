@@ -44,6 +44,7 @@ import ly.anoma.hex.speech.MIC_MUTED_NOTE
 import ly.anoma.hex.speech.LocalSpeech
 import ly.anoma.hex.speech.DictationFixStore
 import ly.anoma.hex.speech.DictationPlace
+import ly.anoma.hex.speech.DictationPreview
 import ly.anoma.hex.speech.MicCapture
 import ly.anoma.hex.speech.Signature
 import ly.anoma.hex.speech.SpeechPhase
@@ -238,7 +239,7 @@ class HexKeyboard : InputMethodService() {
         getSharedPreferences("typing", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(typingChanged)
         contentResolver.registerContentObserver(UserDictionary.Words.CONTENT_URI, true, dictionaryChanged)
         capture = MicCapture(applicationContext, LocalSpeech(applicationContext), DictationPlace.Keyboard, update = ::showStatus, meter = ::showLevel,
-            insert = ::commitSpeech)
+            insert = ::commitSpeech, preview = ::showPreview)
         // The lab off is the keyboard it always was: never touch the system's subtype list for it.
         if (feedback.voiceOnly) VoiceOnly.setEnabled(this, true)
         clipKeeper.sync()
@@ -293,7 +294,7 @@ class HexKeyboard : InputMethodService() {
         if (!isInputViewShown) return
         val voice = bar
         if (voice != null) {
-            if (voice.collapsed) { voice.status(capture.phase, barText(capture.phase)); viewing = true; watchClipboard() }
+            if (voice.collapsed) { voice.status(capture.phase, barText(capture.phase), livePreview); viewing = true; watchClipboard() }
             else beginVoice()
         } else {
             // The swapped-in keyboard is shown for the first time: give it what onStartInputView would. Back from the
@@ -350,7 +351,7 @@ class HexKeyboard : InputMethodService() {
         if (kind != bar?.collapsed || (kind == null && view == null)) setInputView(inputView())
         bar?.takeIf { it.collapsed }?.let {
             // The collapsed bar stays idle in a new field until its Hex key is tapped.
-            it.status(capture.phase, barText(capture.phase))
+            it.status(capture.phase, barText(capture.phase), livePreview)
             viewing = true; watchClipboard()
             return
         }
@@ -515,7 +516,7 @@ class HexKeyboard : InputMethodService() {
             return false
         }
         engine.clearForDictation()
-        capture.start(preferences.options(nextEnglish), field.current)
+        capture.start(preferences.options(nextEnglish), field.current, livePreview = preferences.livePreview)
         nextEnglish = null
         return true
     }
@@ -545,7 +546,7 @@ class HexKeyboard : InputMethodService() {
         }
         if (blocked != null) { voice.status(SpeechPhase.Idle, blocked); return }
         engine.clearForDictation()
-        capture.start(preferences.options(nextEnglish), field.current)
+        capture.start(preferences.options(nextEnglish), field.current, livePreview = preferences.livePreview)
         nextEnglish = null
     }
     /** The bar's ✓: finish the dictation, or start one again after a blocked or failed start. */
@@ -594,7 +595,7 @@ class HexKeyboard : InputMethodService() {
         val spoken = speechNote(note)
         val voice = bar
         if (voice != null) {
-            voice.status(phase, spoken ?: barText(phase))
+            voice.status(phase, spoken ?: barText(phase), livePreview)
             if (voice.collapsed) return
             // A failed dictation says so for a moment before the keyboard comes back, unless its text
             // already went back: the 1-minute stop inserts and then adds that note.
@@ -618,6 +619,12 @@ class HexKeyboard : InputMethodService() {
     })
     private fun showLevel(level: Float) {
         bar?.setLevel(level); view?.setLevel(level)
+    }
+    internal val livePreview get() = capture.livePreview
+
+    private fun showPreview(preview: DictationPreview?) {
+        bar?.showPreview(preview)
+        view?.showPreview(preview)
     }
     /** A dictation's text, for the field it was spoken in ([spokenIn]): typed there even with the keyboard hidden, or
      * dropped when that field is gone. */

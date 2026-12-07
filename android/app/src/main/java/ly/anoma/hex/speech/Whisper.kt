@@ -20,6 +20,10 @@ internal interface Recognizer {
     /** Loads the model [options] dictate with ahead of a dictation, while it records (on the transcription thread).
      * Returns whether it read a model, false when the one it needs was already loaded. */
     fun prepare(options: SpeechOptions): Boolean = false
+    /** Feeds the listening preview on the transcription worker, or returns null if its stream is unavailable.
+     * The final decode still uses the complete recording. */
+    fun preview(job: Long, pcm: ShortArray, first: Boolean): DictationPreview? = null
+    fun closePreview(job: Long) {}
     /** [job] names this decode, so [abort] can stop it. */
     fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long = 0): Heard
     /** Stops [job]'s decode, from any thread, if it is running: the person discarded it. */
@@ -36,6 +40,8 @@ internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
 
 internal class LocalSpeech(private val app: Context) : Recognizer {
     override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, engineFor(options))
+    override fun preview(job: Long, pcm: ShortArray, first: Boolean) = SpeechModel.preview(job, pcm, first)
+    override fun closePreview(job: Long) = SpeechModel.closePreview(job)
     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
         return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
@@ -66,6 +72,8 @@ internal object SpeechModel {
     private var pending: ScheduledFuture<*>? = null
     private var handle = 0L
     private var tinyAsr = 0L
+    private var preview: TinyAsr.Preview? = null
+    private var previewJob = 0L
     /** The loaded model: the downloaded file's path, "" for the bundled one, null for none. */
     private var loaded: String? = null
     /** Faster English dictation's session, while it is the model loaded. */
@@ -163,6 +171,25 @@ internal object SpeechModel {
         if (tinyAsr != 0L) return
         tinyAsr = TinyAsr.load(app.assets)
         if (tinyAsr != 0L) opened++
+    }
+
+    @Synchronized fun preview(job: Long, pcm: ShortArray, first: Boolean): DictationPreview? {
+        if (tinyAsr == 0L) return null
+        if (first && preview == null) {
+            val session = TinyAsr.openSession(tinyAsr)
+            if (session != 0L) {
+                preview = TinyAsr.Preview(session)
+                previewJob = job
+            }
+        }
+        return if (previewJob == job) preview?.feed(pcm) else null
+    }
+
+    @Synchronized fun closePreview(job: Long) {
+        if (previewJob != job) return
+        preview?.close()
+        preview = null
+        previewJob = 0L
     }
 
     private fun decodeTinyAsr(app: Context, pcm: ShortArray, count: Int, job: Long): Decoded {
@@ -293,6 +320,7 @@ internal object SpeechModel {
         pending?.cancel(false)
         pending = null
         if (tinyAsr != 0L) {
+            closePreview(previewJob)
             TinyAsr.free(tinyAsr)
             tinyAsr = 0L
         }
