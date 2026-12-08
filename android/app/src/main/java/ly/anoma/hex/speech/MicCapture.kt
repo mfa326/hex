@@ -66,6 +66,13 @@ internal const val SILENCED_MS = 1000
 /** Said instead of "No speech heard" when [Silenced] ends a dictation. */
 internal const val MIC_MUTED_NOTE = "The phone muted the microphone"
 
+/** The longest one dictation records, in seconds: three minutes. Longer speech would hold a large PCM buffer and
+ * insert a very large text field result; the streaming preview keeps working until this stop. */
+internal const val LONGEST_DICTATION_SECONDS = 3 * 60
+
+/** The note a dictation gets when it reaches [LONGEST_DICTATION_SECONDS]. */
+internal const val LONGEST_DICTATION_NOTE = "Stopped at 3 minutes"
+
 /** Whether a recording has so far read only exact zeros for [SILENCED_MS], fed its samples in order (leaving out the
  * head Labs › Dictation sounds zeroes itself). Once one sample isn't 0 it never is. */
 internal class Silenced(private val rate: Int = 16_000) {
@@ -101,7 +108,7 @@ internal fun modelAtTick(tick: Long, prepared: Long, prepareLoaded: Boolean, dec
 }
 
 /** The last dictation that reached a speech model, for Labs › Diagnostics: durations only, never what was said or typed.
- * Times are ms after ✓ (after recording stopped when it stopped at 1 minute, [tick] false); [insertedMs] is null
+ * Times are ms after ✓ (after recording stopped when it stopped at 3 minutes, [tick] false); [insertedMs] is null
  * when no text went in. [timings] are whisper.cpp's (Whisper.timings; null when today's model didn't run, since the
  * faster model gives no split), [cpuMs] the process's processor time during the decode (-1: unreadable), [ran] the
  * model that wrote the text, [threads] the threads it ran on (0: not known) and [choice] the language Labs › Automatic
@@ -418,7 +425,7 @@ internal class MicCapture(
         val block = rate / 25
         val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minBuffer > 0)
-        val pcm = ShortArray(rate * 60)
+        val pcm = ShortArray(rate * LONGEST_DICTATION_SECONDS)
         val record = AudioRecord.Builder()
             .setAudioSource(MediaRecorder.AudioSource.MIC)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_MONO)
@@ -501,6 +508,6 @@ internal class MicCapture(
         if (span.first > 0) pcm.copyInto(pcm, 0, span.first, span.last + 1)
         val padded = maxOf(kept, rate + rate / 10)
         pcm.fill(0, kept, padded)
-        transcribe(ticket, pcm, padded, if (count == pcm.size) "Stopped at 1 minute" else null)
+        transcribe(ticket, pcm, padded, if (count == pcm.size) LONGEST_DICTATION_NOTE else null)
     }
 }

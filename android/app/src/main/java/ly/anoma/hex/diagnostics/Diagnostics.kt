@@ -575,7 +575,7 @@ internal fun lastDictationLines(t: DictationTimes?): String = buildString {
     append("Last dictation (durations only, held in memory until Hex's process ends; a dictation discarded with ✕ isn't counted; nothing said or typed):")
     if (t == null) { append(" none since Hex started\n"); return@buildString }
     append('\n')
-    val mark = if (t.tick) "✓" else "the 1-minute stop"
+    val mark = if (t.tick) "✓" else "the 3-minute stop"
     append(when (t.place) {
         DictationPlace.Keyboard -> "  in the keyboard"
         DictationPlace.Home -> "  on Home"

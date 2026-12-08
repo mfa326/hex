@@ -240,14 +240,14 @@ class StripTextTest {
 
         """.trimIndent(), lastDictationLines(DictationTimes(DictationPlace.Keyboard, 10_400, 9_800, ModelAtTick.Loading, 1_240,
             true, 31, 52, 9_870, 9_884, 30_436, timings)))
-        // Stopped at 1 minute without ✓, the model loaded by the decode, no text, and nothing readable from the decode.
+        // Stopped at 3 minutes without ✓, the model loaded by the decode, no text, and nothing readable from the decode.
         assertEquals("""
             Last dictation (durations only, held in memory until Hex's process ends; a dictation discarded with ✕ isn't counted; nothing said or typed):
-              on Home, 60.0 s recorded, 58.2 s kept; standard dictation; model loaded after the 1-minute stop
-              after the 1-minute stop: recording stopped 0 ms, decode started 1250 ms, decode finished 1300 ms, no text inserted
+              on Home, 180.0 s recorded, 178.2 s kept; standard dictation; model loaded after the 3-minute stop
+              after the 3-minute stop: recording stopped 0 ms, decode started 1250 ms, decode finished 1300 ms, no text inserted
               decode 50 ms; processor not readable
 
-        """.trimIndent(), lastDictationLines(DictationTimes(DictationPlace.Home, 60_000, 58_200, ModelAtTick.LoadedAfter, 0,
+        """.trimIndent(), lastDictationLines(DictationTimes(DictationPlace.Home, 180_000, 178_200, ModelAtTick.LoadedAfter, 0,
             false, 0, 1_250, 1_300, null, -1, null)))
         // Faster English dictation: no encoder/decoder split, its own thread count.
         assertEquals("""
@@ -298,7 +298,7 @@ class StripTextTest {
         assertEquals(ModelAtTick.Loaded, modelAtTick(tick = 100, prepared = 50, prepareLoaded = false, decodeLoaded = false))
         assertEquals(ModelAtTick.LoadedWhileSpeaking, modelAtTick(tick = 100, prepared = 50, prepareLoaded = true, decodeLoaded = false))
         assertEquals(ModelAtTick.Loading, modelAtTick(tick = 100, prepared = 150, prepareLoaded = true, decodeLoaded = false))
-        // Stopped at 1 minute: no tick, so a load that finished is a load while speaking.
+        // Stopped at 3 minutes: no tick, so a load that finished is a load while speaking.
         assertEquals(ModelAtTick.LoadedWhileSpeaking, modelAtTick(tick = 0, prepared = 150, prepareLoaded = true, decodeLoaded = false))
         assertEquals(ModelAtTick.LoadedAfter, modelAtTick(tick = 100, prepared = 0, prepareLoaded = false, decodeLoaded = true))
         assertEquals(ModelAtTick.Unknown, modelAtTick(tick = 100, prepared = 0, prepareLoaded = false, decodeLoaded = false))
@@ -334,7 +334,7 @@ class StripTextTest {
             fasterEnglishLine(true, false, Engine.English))
     }
     @Test fun undoBesideANoteIsItsIconSoTheNoteKeepsTheLine() {
-        // "Stopped at 1 minute" or the low-memory note shares the line with Undo: the chip drops its words, the note
+        // "Stopped at 3 minutes" or the low-memory note shares the line with Undo: the chip drops its words, the note
         // may wrap once. Alone, Undo dictation keeps its words and the hint line stays one line.
         assertEquals(UndoLook(label = false, noteLines = 2), undoLook(shared = true))
         assertEquals(UndoLook(label = true, noteLines = 1), undoLook(shared = false))

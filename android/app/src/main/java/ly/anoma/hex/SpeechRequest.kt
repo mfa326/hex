@@ -55,7 +55,7 @@ internal object SpeechRequests {
 
 /**
  * The speech request's sheet: the voice-only bar at the bottom over the app that asked, recording at once with the
- * keyboard's dictation (the same language, style, models, notes and 1-minute stop). ✓ returns the text as the one
+ * keyboard's dictation (the same language, style, models, notes and 3-minute stop). ✓ returns the text as the one
  * result; ✕, Back, a tap outside the bar or leaving it return nothing. It makes no network request ([OfflineScreen]).
  *
  * Android 17 and SwiftKey: SwiftKey keeps the result and types it the next time its keyboard starts on a field, trying

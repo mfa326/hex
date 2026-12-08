@@ -85,7 +85,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val undoChip = TextView(context)
     private val undoBox = FrameLayout(context)
     private var undoing = false
-    /** The hint line holds a dictation's note ("No speech heard", "Stopped at 1 minute"), not the idle hint. */
+    /** The hint line holds a dictation's note ("No speech heard", "Stopped at 3 minutes"), not the idle hint. */
     private var noting = false
     // A dismissible line in the hint's place (Hex Preview's update): it goes for this field once typing starts.
     private val noticeRow = LinearLayout(context)
@@ -436,7 +436,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             clipboard = { clipboard.hasPrimaryClip() }, history = { ime.feedback.clipboardHistory })
         noticeRow.visibility = if (noted) VISIBLE else GONE
         undoBox.visibility = if (undo) VISIBLE else GONE
-        // A note that came with text ("Stopped at 1 minute") shares the line with Undo, which then takes only its width,
+        // A note that came with text ("Stopped at 3 minutes") shares the line with Undo, which then takes only its width,
         // and the menu key shrinks to ⋯ as it does beside suggestions, so the note isn't cut short.
         val shared = undo && spoken
         (undoBox.layoutParams as LinearLayout.LayoutParams).apply {

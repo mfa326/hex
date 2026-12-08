@@ -17,6 +17,9 @@ ExternalProject_Add(tinyasr
         COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> fetch --depth=1 --filter=blob:none origin "${HEX_TINY_ASR_REVISION}"
         COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> sparse-checkout set --no-cone /Cargo.toml /src/ /include/
         COMMAND "${GIT_EXECUTABLE}" -C <SOURCE_DIR> checkout --detach "${HEX_TINY_ASR_REVISION}"
+    # The checkout sits inside Hex's workspace; give its manifest its own empty
+    # [workspace] table so Cargo builds this crate alone.
+    PATCH_COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=<SOURCE_DIR> -P "${CMAKE_CURRENT_LIST_DIR}/tinyasr-standalone.cmake"
     CONFIGURE_COMMAND ""
     # Rust's Android std runtime imports prctl. tinyasr also supports a single-threaded build without std.
     BUILD_COMMAND "${CARGO_EXECUTABLE}" build --offline --release --no-default-features --features c-api --target aarch64-linux-android

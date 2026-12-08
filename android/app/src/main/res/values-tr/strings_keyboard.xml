@@ -15,7 +15,7 @@
     <string name="keyboard_note_no_speech">Konuşma duyulmadı</string>
     <string name="keyboard_note_mic_muted">Telefon mikrofonu sessize aldı. Modlarını ve mikrofon erişimini kontrol edin</string>
     <string name="keyboard_note_model">Konuşma modeli kullanılamıyor</string>
-    <string name="keyboard_note_minute">1 dakikada durduruldu</string>
+    <string name="keyboard_note_minute">3 dakikada durduruldu</string>
     <string name="keyboard_note_swipe">Kaydırarak yazma şu dilde henüz kullanılamıyor: %1$s</string>
     <string name="keyboard_note_dismiss">Kapat</string>
     <string name="keyboard_note_learned">“%1$s” sözlüğünüze eklendi. Kaldırmak için dokunun</string>

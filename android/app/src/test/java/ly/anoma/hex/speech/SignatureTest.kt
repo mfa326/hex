@@ -207,12 +207,17 @@ class FastEnglishRoutingTest {
         assertEquals("Anomaly, Hex", whisperPrompt(listOf("Anomaly", "Hex")))
         assertNull(whisperPrompt(emptyList()))
     }
-    @Test fun aMinuteLongDictationIsDecodedWholeAndKeepsItsNote() {
+    @Test fun aDictationStopsAtThreeMinutes() {
+        assertEquals(3 * 60, LONGEST_DICTATION_SECONDS)
+        assertEquals("Stopped at 3 minutes", LONGEST_DICTATION_NOTE)
+    }
+
+    @Test fun aLimitLongDictationIsDecodedWholeAndKeepsItsNote() {
         val pcm = ShortArray(16_000 * 60)
         val models = Models(EnglishResult.Text("a minute of words"))
         assertEquals(Decoded("a minute of words", RanOn.Faster), models.run(Engine.English, pcm))
         assertEquals(16_000 * 60, models.englishGot.single().second)
-        assertEquals("Stopped at 1 minute", dictationNote("Stopped at 1 minute", LOW_MEMORY_NOTE))
+        assertEquals("Stopped at 3 minutes", dictationNote("Stopped at 3 minutes", LOW_MEMORY_NOTE))
         assertEquals(LOW_MEMORY_NOTE, dictationNote(null, LOW_MEMORY_NOTE))
         assertNull(dictationNote(null, null))
     }
