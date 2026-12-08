@@ -102,10 +102,22 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             Page.Preview -> LivePreview.entries.forEach { mode ->
                 row(s(mode.label), if (prefs.livePreview == mode) chosen else "") { prefs.livePreview = mode; home() }
             }
-            Page.Language -> (if (BuildConfig.TINY_ASR_PORTUGUESE) listOf(DictationLanguage.Portuguese)
-                else listOf(null) + DictationLanguage.entries).forEach { value ->
-                row(value?.label ?: automatic(choices = true), if (prefs.language == value) chosen else "") {
-                    prefs.language = value; ime.nextEnglish = null; close()
+            // Labs › Keyboard › Recent languages first: the last languages picked here lead, after Automatic. Off, the
+            // order is fixed and nothing is recorded. The Portuguese build dictates Portuguese only.
+            Page.Language -> {
+                val recent = !BuildConfig.TINY_ASR_PORTUGUESE && ime.feedback.recentLanguagesFirst
+                val languages: List<DictationLanguage?> = if (BuildConfig.TINY_ASR_PORTUGUESE) {
+                    listOf(DictationLanguage.Portuguese)
+                } else {
+                    listOf(null) + if (recent) DictationLanguage.recentFirst(prefs.recentLanguages)
+                    else DictationLanguage.entries
+                }
+                languages.forEach { value ->
+                    row(value?.label ?: automatic(choices = true), if (prefs.language == value) chosen else "") {
+                        prefs.language = value; ime.nextEnglish = null
+                        if (recent && value != null) prefs.recentLanguages = DictationLanguage.recorded(prefs.recentLanguages, value)
+                        close()
+                    }
                 }
             }
             Page.NextDictation -> listOf(true, false).forEach { english ->
