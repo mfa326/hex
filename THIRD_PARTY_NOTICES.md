@@ -329,6 +329,28 @@ speech; it does not ship the weights.
 
 License: https://opensource.org/license/mit
 
+## TinyASR
+
+TinyASR by dkaraush (`dkaraush/tinyasr`), a small streaming recognizer for
+English, Spanish, Italian, and Portuguese, and its multilingual model. The GNU
+General Public License v3.0 or later. The Windows and Linux desktop build
+vendors the crate under `vendor/tinyasr` at
+https://github.com/dkaraush/tinyasr/tree/074a32767c4e9a1088355399156372b38ee09354;
+the Portuguese Android build downloads `en-es-it-pt.tzf` and
+`silero_vad.onnx` from the same revision at build time and packs them into that
+app. Hex does not ship TinyASR's weights in the repository. The model was
+trained mainly on YODAS v3 (ESPnet, CC BY 3.0), and voice activity detection
+uses Silero VAD (MIT).
+
+The GPL is copyleft: a build that includes TinyASR or its models must ship
+Hex's own source under the GPL-3.0. Hex keeps TinyASR as a Labs experiment on
+Windows, Linux, and the Portuguese Android build, which are not released while
+the experiment is on.
+
+License: https://www.gnu.org/licenses/gpl-3.0.html
+Full licence: `vendor/tinyasr/LICENSE`, and
+`android/app/src/main/assets/licenses/tinyasr-gpl-3.0.txt` in the Android app.
+
 ## Cleanup Tagger
 
 Hex's cleanup tagger (`CleanupTaggerV3.1`) is Hex's own model, fine-tuned from

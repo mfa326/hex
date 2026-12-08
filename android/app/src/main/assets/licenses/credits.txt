@@ -3,6 +3,12 @@ whisper.cpp and ggml by Georgi Gerganov and contributors. MIT.
 Faster English dictation (Labs): Parakeet TDT-CTC 110M model weights by NVIDIA, CC BY 4.0, converted to GGUF and
 quantized to 8 bits by the transcribe.cpp authors; downloaded only when you ask. See parakeet-model.txt.
 transcribe.cpp by the transcribe.cpp authors, with ggml, miniz and Silero VAD code. MIT. See transcribe.cpp.txt.
+Portuguese build only: TinyASR by dkaraush, a small streaming recognizer for English, Spanish, Italian and
+Portuguese, with its multilingual model. GNU General Public License v3.0 or later.
+Source and models: https://github.com/dkaraush/tinyasr/tree/074a32767c4e9a1088355399156372b38ee09354
+The model was trained mainly on YODAS v3 (ESPnet), CC BY 3.0; voice activity detection by Silero VAD, MIT.
+Full licence: tinyasr-gpl-3.0.txt. The GPL is copyleft: a build that includes TinyASR or its models must
+ship Hex's own source under the GPL-3.0.
 Kotlin and AndroidX: Apache License 2.0. LLVM libc++: Apache 2.0 with LLVM exceptions.
 The keyboard's emoji panel: the AndroidX emoji picker and Guava, by Google. Apache License 2.0.
 The keyboard's emoji suggestions: Unicode emoji-test.txt 18.0 and CLDR 49 names and

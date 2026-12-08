@@ -1663,6 +1663,24 @@ mod tests {
                 artifact.repository
             );
         }
+        // TinyASR's files come from its own GitHub repository, not Hugging Face.
+        let tiny = crate::transcription::artifacts::TINY_ASR_ARTIFACT;
+        let tiny_url = format!(
+            "https://github.com/{}/tree/{}",
+            tiny.repository, tiny.revision
+        );
+        assert!(
+            notices.contains(&tiny_url),
+            "TinyASR ({}) is missing from THIRD_PARTY_NOTICES.md",
+            tiny.repository
+        );
+        for file in tiny.files() {
+            assert!(
+                notices.contains(file.filename.as_ref()),
+                "{} is missing from THIRD_PARTY_NOTICES.md",
+                file.filename
+            );
+        }
     }
 
     #[test]
