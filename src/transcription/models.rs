@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use super::artifacts::{PARAKEET_V3_LANGUAGES, QWEN_LANGUAGES};
 pub use super::custom_models::CustomModelId;
 pub use super::definitions::{
-    AUTO_LANGUAGE, GgufArtifact, MODELS, ModelDefinition, ModelRef, ModelRuntime, VocabularyUse,
+    AUTO_LANGUAGE, GgufArtifact, MODELS, ModelDefinition, ModelRef, ModelRuntime, TinyAsrArtifact,
+    TinyAsrFile, VocabularyUse,
 };
 pub use super::languages::{LANGUAGES, language_name, menu_order};
 pub(crate) use super::model_benchmarks::most_accurate_is_comparable;
@@ -32,6 +33,7 @@ pub enum TranscriptionModelId {
     ParakeetUnifiedEnglish,
     ParakeetV2,
     ParakeetV3,
+    TinyAsr,
     Orukeet,
     FluidSpeechPro,
     WhisperLargeV3Turbo,
@@ -72,6 +74,7 @@ impl TranscriptionModelId {
             Self::ParakeetUnifiedEnglish => "parakeet_unified_en",
             Self::ParakeetV2 => "parakeet_v2",
             Self::ParakeetV3 => "parakeet_v3",
+            Self::TinyAsr => "tiny_asr",
             Self::Orukeet => "orukeet",
             Self::FluidSpeechPro => "fluid_speech_pro",
             Self::WhisperLargeV3Turbo => "whisper_large_v3_turbo",
@@ -102,7 +105,7 @@ impl TranscriptionModelId {
     /// saved choice of one stays saved while it can't run, and the listener
     /// runs a fallback (`custom_models::runnable`).
     pub const fn is_labs_gated(self) -> bool {
-        matches!(self, Self::Custom(_) | Self::ParakeetUltra)
+        matches!(self, Self::Custom(_) | Self::ParakeetUltra | Self::TinyAsr)
     }
 }
 
@@ -114,6 +117,7 @@ impl FromStr for TranscriptionModelId {
             "parakeet_unified_en" => Ok(Self::ParakeetUnifiedEnglish),
             "parakeet_v2" => Ok(Self::ParakeetV2),
             "parakeet_v3" => Ok(Self::ParakeetV3),
+            "tiny_asr" => Ok(Self::TinyAsr),
             "orukeet" => Ok(Self::Orukeet),
             "fluid_speech_pro" => Ok(Self::FluidSpeechPro),
             "whisper_large_v3_turbo" => Ok(Self::WhisperLargeV3Turbo),
@@ -401,22 +405,23 @@ pub fn validate(selection: &TranscriptionSelection) -> Result<ModelRef> {
         selection,
         crate::labs::k_quant_models(),
         crate::labs::parakeet_ultra(),
+        crate::labs::tiny_asr(),
     )
 }
 
-/// [`validate`] against `k_quants` and `parakeet_ultra` rather than this
-/// process's Labs switches, so a test or `hex settings apply` can decide
-/// them from settings.
+/// [`validate`] against the Labs switches rather than this process's, so a
+/// test or `hex settings apply` can decide them from settings.
 pub(crate) fn validate_where(
     selection: &TranscriptionSelection,
     k_quants: bool,
     parakeet_ultra: bool,
+    tiny_asr: bool,
 ) -> Result<ModelRef> {
     if !is_known_language(&selection.language) {
         bail!("unsupported transcription language: {}", selection.language);
     }
     let model = definition(selection.model);
-    if !model.available_where(k_quants, parakeet_ultra) {
+    if !model.available_where(k_quants, parakeet_ultra, tiny_asr) {
         bail!("{} is unavailable", model.name);
     }
     if !model.supports_language(&selection.language) {
@@ -467,19 +472,24 @@ pub fn max_audio_chunk_samples(architecture: &str, max_audio_ms: i64) -> Option<
 }
 
 pub fn model_path(model: &ModelDefinition) -> Result<PathBuf> {
-    let ModelRuntime::Gguf(artifact) = &model.runtime else {
-        bail!("{} is managed by macOS and has no model path", model.name);
-    };
-    let managed = models_dir()?.join(artifact.local_name());
-    // A catalog model another app downloaded (one already in use, or an
-    // exact match the last scan found), used where it is.
-    if !model.id.is_custom()
-        && !managed.exists()
-        && let Some(found) = super::found_models::catalog_candidate(model)
-    {
-        return Ok(found);
+    match &model.runtime {
+        ModelRuntime::Gguf(artifact) => {
+            let managed = models_dir()?.join(artifact.local_name());
+            // A catalog model another app downloaded (one already in use, or an
+            // exact match the last scan found), used where it is.
+            if !model.id.is_custom()
+                && !managed.exists()
+                && let Some(found) = super::found_models::catalog_candidate(model)
+            {
+                return Ok(found);
+            }
+            Ok(managed)
+        }
+        ModelRuntime::TinyAsr(artifact) => Ok(models_dir()?.join(artifact.asr.filename.as_ref())),
+        ModelRuntime::AppleSpeech => {
+            bail!("{} is managed by macOS and has no model path", model.name)
+        }
     }
-    Ok(managed)
 }
 
 /// Whether `model` runs from a file another app downloaded (Delete forgets it).
@@ -500,6 +510,13 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
         ModelRuntime::Gguf(artifact) => model_path(model)
             .and_then(|path| Ok(fs::metadata(path)?.len() == artifact.bytes))
             .unwrap_or(false),
+        ModelRuntime::TinyAsr(artifact) => artifact.files().iter().all(|file| {
+            models_dir()
+                .and_then(|directory| {
+                    Ok(fs::metadata(directory.join(file.filename.as_ref()))?.len())
+                })
+                .is_ok_and(|bytes| bytes == file.bytes)
+        }),
         #[cfg(target_os = "macos")]
         ModelRuntime::AppleSpeech => crate::apple_speech::AppleSpeech::is_ready(language),
         #[cfg(not(target_os = "macos"))]
@@ -511,13 +528,22 @@ pub fn is_verified(model: &ModelDefinition) -> bool {
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::status(id) == super::custom_models::Status::Ready;
     }
-    let Ok(path) = model_path(model) else {
-        return false;
-    };
-    if in_place(&path) {
-        return super::found_models::catalog_verified(model);
+    match &model.runtime {
+        ModelRuntime::TinyAsr(artifact) => artifact.files().iter().all(|file| {
+            models_dir()
+                .map(|directory| directory.join(file.filename.as_ref()))
+                .is_ok_and(|path| file_receipt_matches(&path, file.bytes, file.sha256.as_ref()))
+        }),
+        _ => {
+            let Ok(path) = model_path(model) else {
+                return false;
+            };
+            if in_place(&path) {
+                return super::found_models::catalog_verified(model);
+            }
+            verification_receipt_matches(&path, model)
+        }
     }
-    verification_receipt_matches(&path, model)
 }
 
 pub use super::readiness::{is_ready, needs_check};
@@ -528,6 +554,19 @@ pub fn verify_installed(model: &ModelDefinition, canceled: &AtomicBool) -> Resul
         return super::custom_models::verify(id, canceled);
     }
     let path = model_path(model)?;
+    if let ModelRuntime::TinyAsr(artifact) = &model.runtime {
+        let directory = models_dir()?;
+        for file in artifact.files() {
+            verify_tiny_file(
+                &directory.join(file.filename.as_ref()),
+                file.bytes,
+                file.sha256.as_ref(),
+                &model.name,
+                canceled,
+            )?;
+        }
+        return Ok(path);
+    }
     // Receipts for found files live with Hex, never beside the file.
     if in_place(&path) {
         return super::found_models::adopt_catalog(model, &path, canceled);
@@ -555,14 +594,49 @@ fn verify_installed_at(path: &Path, model: &ModelDefinition, canceled: &AtomicBo
     Ok(())
 }
 
+fn verify_tiny_file(
+    path: &Path,
+    bytes: u64,
+    sha256: &str,
+    name: &str,
+    canceled: &AtomicBool,
+) -> Result<()> {
+    check_canceled(canceled)?;
+    if !path.is_file() {
+        bail!("{name} is no longer installed. Open Settings to download it.");
+    }
+    let _lock = lock_downloads(path.parent().expect("model directory"), canceled, || {})?;
+    if !file_receipt_matches(path, bytes, sha256) {
+        let metadata = fs::metadata(path)?;
+        if metadata.len() != bytes {
+            bail!(
+                "downloaded {} bytes for {name}, expected {bytes}",
+                metadata.len()
+            );
+        }
+        if sha256_hex(path, Some(canceled))? != sha256 {
+            bail!("checksum mismatch for {name}");
+        }
+        write_file_receipt(path, bytes, sha256)?;
+    }
+    Ok(())
+}
+
 /// Deletes a downloaded model with its verification receipt and any partial
 /// download. Refuses instead of waiting while a download owns the directory.
 pub fn remove_installed(model: &ModelDefinition) -> Result<()> {
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::remove(id);
     }
-    if !model.runtime.is_gguf() {
+    if !model.runtime.has_files() {
         bail!("{} is managed by macOS and cannot be deleted", model.name);
+    }
+    if let ModelRuntime::TinyAsr(artifact) = &model.runtime {
+        let directory = models_dir()?;
+        for file in artifact.files() {
+            remove_installed_at(&directory.join(file.filename.as_ref()))?;
+        }
+        return Ok(());
     }
     let path = model_path(model)?;
     // A found file is only forgotten.
@@ -721,6 +795,9 @@ pub fn download_with_stage_progress(
     downloaded_bytes: &AtomicU64,
     stage: &AtomicU8,
 ) -> Result<PathBuf> {
+    if let ModelRuntime::TinyAsr(artifact) = &model.runtime {
+        return download_tiny_asr(artifact, &model.name, canceled, downloaded_bytes, stage);
+    }
     let ModelRuntime::Gguf(artifact) = &model.runtime else {
         bail!("{} is installed and managed by macOS", model.name);
     };
@@ -765,6 +842,137 @@ pub fn speech_detector_installed() -> bool {
     speech_detector_path()
         .and_then(|path| Ok(fs::metadata(path)?.len() == SPEECH_DETECTOR_ARTIFACT.bytes))
         .unwrap_or(false)
+}
+
+fn download_tiny_asr(
+    artifact: &TinyAsrArtifact,
+    name: &str,
+    canceled: &AtomicBool,
+    downloaded_bytes: &AtomicU64,
+    stage: &AtomicU8,
+) -> Result<PathBuf> {
+    let directory = models_dir()?;
+    fs::create_dir_all(&directory)?;
+    let _lock = lock_downloads(&directory, canceled, || {})?;
+    let total = artifact.bytes();
+    let mut done = 0_u64;
+    let mut first = None;
+    for file in artifact.files() {
+        check_canceled(canceled)?;
+        let destination = directory.join(file.filename.as_ref());
+        first.get_or_insert_with(|| destination.clone());
+        if file_receipt_matches(&destination, file.bytes, file.sha256.as_ref()) {
+            done += file.bytes;
+            downloaded_bytes.store(done.min(total), Ordering::Relaxed);
+            continue;
+        }
+        if destination.is_file() {
+            ModelPreparationStage::Verifying.store(stage);
+            if verify_tiny_file_quiet(&destination, file, canceled) {
+                write_file_receipt(&destination, file.bytes, file.sha256.as_ref())?;
+                done += file.bytes;
+                downloaded_bytes.store(done.min(total), Ordering::Relaxed);
+                continue;
+            }
+            check_canceled(canceled)?;
+            fs::remove_file(&destination)?;
+        }
+        ModelPreparationStage::Downloading.store(stage);
+        let partial = destination.with_extension("tinyasr.partial");
+        let _ = fs::remove_file(&partial);
+        let url = artifact.download_url(file);
+        crate::net::download(
+            &crate::net::Download {
+                url: &url,
+                user_agent: &format!("hex/{}", crate::VERSION),
+                size: Some(file.archive_bytes),
+                canceled: Some(canceled),
+            },
+            &partial,
+            |bytes| downloaded_bytes.store(done + bytes.min(file.archive_bytes), Ordering::Relaxed),
+        )
+        .map_err(|error| {
+            color_eyre::eyre::eyre!(
+                "{error}\n\nCheck your connection, then retry the {} download.",
+                name
+            )
+        })?;
+        check_canceled(canceled)?;
+        ModelPreparationStage::Verifying.store(stage);
+        if sha256_hex(&partial, Some(canceled))? != file.archive_sha256.as_ref() {
+            let _ = fs::remove_file(&partial);
+            bail!("checksum mismatch for {name}");
+        }
+        let unpacked = destination.with_extension("tinyasr.unpacked");
+        let _ = fs::remove_file(&unpacked);
+        let result = (|| -> Result<()> {
+            let mut decoder = flate2::read::GzDecoder::new(File::open(&partial)?);
+            let mut output = File::create(&unpacked)?;
+            std::io::copy(&mut decoder, &mut output)?;
+            sync_file(&unpacked)?;
+            let metadata = fs::metadata(&unpacked)?;
+            if metadata.len() != file.bytes {
+                bail!(
+                    "unpacked {} bytes for {name}, expected {}",
+                    metadata.len(),
+                    file.bytes
+                );
+            }
+            if sha256_hex(&unpacked, Some(canceled))? != file.sha256.as_ref() {
+                bail!("checksum mismatch for {name}");
+            }
+            replace_file(&unpacked, &destination)?;
+            sync_directory(&directory)?;
+            write_file_receipt(&destination, file.bytes, file.sha256.as_ref())?;
+            fs::remove_file(&partial)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&unpacked);
+            let _ = fs::remove_file(&partial);
+        }
+        result?;
+        done += file.bytes;
+        downloaded_bytes.store(done.min(total), Ordering::Relaxed);
+    }
+    downloaded_bytes.store(total, Ordering::Relaxed);
+    first.ok_or_else(|| color_eyre::eyre::eyre!("{name} has no model files"))
+}
+
+fn verify_tiny_file_quiet(path: &Path, file: &TinyAsrFile, canceled: &AtomicBool) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    if fs::metadata(path).is_ok_and(|metadata| metadata.len() != file.bytes) {
+        return false;
+    }
+    sha256_hex(path, Some(canceled)).is_ok_and(|sha| sha == file.sha256.as_ref())
+}
+
+fn file_receipt_matches(path: &Path, bytes: u64, sha256: &str) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    let Ok(receipt) = fs::read(verification_receipt_path(path))
+        .and_then(|data| serde_json::from_slice::<VerificationReceipt>(&data).map_err(Into::into))
+    else {
+        return false;
+    };
+    metadata.len() == bytes
+        && receipt.bytes == bytes
+        && receipt.sha256 == sha256
+        && modified_ns(&metadata).is_some_and(|modified| modified == receipt.modified_ns)
+}
+
+fn write_file_receipt(path: &Path, bytes: u64, sha256: &str) -> Result<()> {
+    let metadata = fs::metadata(path)?;
+    let receipt = VerificationReceipt {
+        bytes,
+        sha256: sha256.to_owned(),
+        modified_ns: modified_ns(&metadata)
+            .ok_or_else(|| color_eyre::eyre::eyre!("model modification time is unavailable"))?,
+    };
+    write_json_atomically(&verification_receipt_path(path), &receipt)
 }
 
 fn download_artifact(
@@ -966,10 +1174,19 @@ pub(crate) fn sha256_hex(path: &Path, canceled: Option<&AtomicBool>) -> Result<S
 }
 
 pub(crate) fn write_verification_receipt(path: &Path, model: &ModelDefinition) -> Result<()> {
-    let ModelRuntime::Gguf(artifact) = &model.runtime else {
-        bail!("{} has no artifact verification receipt", model.name);
-    };
-    write_artifact_receipt(path, artifact)
+    match &model.runtime {
+        ModelRuntime::Gguf(artifact) => write_artifact_receipt(path, artifact),
+        ModelRuntime::TinyAsr(artifact) => {
+            let name = path.file_name().and_then(|name| name.to_str());
+            let file = artifact
+                .files()
+                .into_iter()
+                .find(|file| Some(file.filename.as_ref()) == name)
+                .ok_or_else(|| eyre!("{} has no artifact verification receipt", model.name))?;
+            write_file_receipt(path, file.bytes, file.sha256.as_ref())
+        }
+        ModelRuntime::AppleSpeech => bail!("{} has no artifact verification receipt", model.name),
+    }
 }
 
 fn write_artifact_receipt(path: &Path, artifact: &GgufArtifact) -> Result<()> {
@@ -1351,6 +1568,20 @@ mod tests {
     }
 
     #[test]
+    fn tiny_asr_joins_only_with_its_lab_and_streams_its_four_languages() {
+        let tiny = definition(TranscriptionModelId::TinyAsr);
+        assert!(!tiny.available_where(false, false, false));
+        assert_eq!(
+            tiny.available_where(false, false, true),
+            cfg!(any(target_os = "windows", target_os = "linux"))
+        );
+        assert!(tiny.streams);
+        assert_eq!(tiny.languages.as_ref(), ["en", "es", "it", "pt"]);
+        assert_eq!(tiny.size_label(), "39 MB");
+        assert_eq!(tiny.download_bytes(), Some(39_127_672));
+    }
+
+    #[test]
     fn gguf_artifacts_are_q8_0_for_the_vulkan_shader_subset() {
         // Q8_0 GGUFs hold only f32, f16, and q8_0 tensors, and the National
         // Libraries' Whisper files (NB-Whisper, KB-Whisper) q5_0 too: the
@@ -1381,7 +1612,7 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                ModelRuntime::AppleSpeech | ModelRuntime::TinyAsr(_) => None,
             })
             .chain([&SPEECH_DETECTOR_ARTIFACT]);
         for artifact in artifacts {
@@ -1408,22 +1639,27 @@ mod tests {
     }
 
     #[test]
-    fn only_the_streaming_parakeet_artifacts_are_marked_streaming() {
+    fn only_the_known_streaming_artifacts_are_marked_streaming() {
         // transcribe.cpp advertises streaming for Parakeet's chunked-attention
-        // (Unified English) and cache-aware (Nemotron 3.5) variants; Whisper,
-        // Qwen3-ASR, SenseVoice, Cohere, and the offline TDT checkpoints
-        // transcribe whole clips.
+        // (Unified English) and cache-aware (Nemotron 3.5) variants; TinyASR
+        // streams from its own session. Whisper, Qwen3-ASR, SenseVoice,
+        // Cohere, and the offline TDT checkpoints transcribe whole clips.
         let streaming = MODELS
             .iter()
             .filter(|model| model.streams)
             .map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.variant.to_string(),
+                ModelRuntime::TinyAsr(_) => "tiny_asr".to_owned(),
                 ModelRuntime::AppleSpeech => panic!("a streaming model has a GGUF artifact"),
             })
             .collect::<Vec<_>>();
         assert_eq!(
             streaming,
-            ["unified-en-0.6b", "nemotron-3.5-asr-streaming-0.6b"]
+            [
+                "unified-en-0.6b",
+                "tiny_asr",
+                "nemotron-3.5-asr-streaming-0.6b"
+            ]
         );
     }
 
@@ -1459,6 +1695,7 @@ mod tests {
             ),
             (TranscriptionModelId::ParakeetV2, "parakeet_v2"),
             (TranscriptionModelId::ParakeetV3, "parakeet_v3"),
+            (TranscriptionModelId::TinyAsr, "tiny_asr"),
             (TranscriptionModelId::Orukeet, "orukeet"),
             (TranscriptionModelId::FluidSpeechPro, "fluid_speech_pro"),
             (

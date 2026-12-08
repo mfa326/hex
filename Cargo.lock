@@ -2511,6 +2511,7 @@ dependencies = [
  "serde_path_to_error",
  "sha2 0.11.0",
  "symphonia",
+ "tinyasr",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6986,6 +6987,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

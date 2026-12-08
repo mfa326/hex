@@ -532,6 +532,7 @@ impl TranscriptionEngine {
             live_text: || {
                 crate::labs::live_text()
                     || crate::labs::stop_phrase()
+                    || crate::labs::tiny_asr()
                     || crate::dictation::live_text::demanded()
             },
             held,
@@ -657,6 +658,11 @@ impl TranscriptionEngine {
     /// pause, so short dictations take the single-clip path untouched.
     pub fn begin_pause_chunks(&self) -> Option<PauseChunks> {
         let selection = self.held_selection()?;
+        // TinyASR streams its own pause handling; a second encoder would only
+        // load another copy of its model.
+        if selection.model == crate::transcription::models::TranscriptionModelId::TinyAsr {
+            return None;
+        }
         let id = self.next_stream.fetch_add(1, Ordering::Relaxed) + 1;
         Some(PauseChunks::new(
             id,
@@ -1061,7 +1067,9 @@ fn padded_whole_clip(
     model: Option<crate::transcription::models::TranscriptionModelId>,
 ) -> Vec<f32> {
     let mut clip = whole_clip(clip, skip_pauses);
-    crate::transcription::pad_gguf_samples(&mut clip, model);
+    if model != Some(crate::transcription::models::TranscriptionModelId::TinyAsr) {
+        crate::transcription::pad_gguf_samples(&mut clip, model);
+    }
     clip
 }
 
@@ -1368,10 +1376,8 @@ impl Worker {
         commands: &Receiver<Command>,
         next: &mut VecDeque<Command>,
     ) {
-        let options = self
-            .model()
-            .and_then(|model| model.stream_options().cloned());
-        let Some(options) = options else {
+        let setup = self.model().and_then(|model| model.stream_setup());
+        let Some(setup) = setup else {
             let loaded = self.slot.model().is_some();
             let model_streams = self.slot.model().and_then(|model| {
                 let selection = model.gguf_selection()?;
@@ -1402,7 +1408,11 @@ impl Worker {
         let trailing_silence = stream_trailing_silence(model);
         let closing_mark = stream_requires_closing_mark(model);
         let opening_slack = stream_opening_slack(model);
-        let ended = model.with_stream(&options, cancel, |stream| {
+        let owns_pauses = model.owns_pauses();
+        let ended = model.with_stream(&setup, cancel, |stream| {
+            if owns_pauses {
+                return drive_stream(id, stream, commands, stalled, partials, next, &mut stats);
+            }
             let mut capped = PauseCap::new(stream, trailing_silence)
                 .ignoring_head(head_ignored)
                 .opening_slack(opening_slack);
@@ -1486,17 +1496,15 @@ impl Worker {
         if cancel.is_cancelled() {
             return;
         }
-        let options = self
-            .model()
-            .and_then(|model| model.stream_options().cloned());
-        let Some(options) = options else {
+        let setup = self.model().and_then(|model| model.stream_setup());
+        let Some(setup) = setup else {
             return;
         };
         self.running.enter(cancel);
         let Some(model) = self.slot.model_mut() else {
             return;
         };
-        let ended = model.with_stream(&options, cancel, |stream| {
+        let ended = model.with_stream(&setup, cancel, |stream| {
             drive_yielding(id, stream, commands, yielding, next)
         });
         match ended {

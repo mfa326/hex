@@ -1428,6 +1428,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Tell left and right Option, Command, Shift, and Control apart, so Right Command + Right Option doesn't trigger from the left keys", "Distingue as teclas Option, Command, Shift e Control da esquerda e da direita, para que Command direita + Option direita não dispare com as teclas da esquerda"),
     ("Show each speech model's error rate, language, and how it was tested, in the model list", "Mostra na lista de modelos a taxa de erro, o idioma e como cada modelo de voz foi testado"),
     ("Offer Parakeet Ultra, a tuned Parakeet v3 from Moondream, in the speech model list", "Oferece o Parakeet Ultra, um Parakeet v3 ajustado pela Moondream, na lista de modelos de voz"),
+    ("TinyASR", "TinyASR"),
+    ("Offer TinyASR, a small offline model for English, Spanish, Italian, and Portuguese, with live words while you speak", "Oferece o TinyASR, um modelo offline pequeno para inglês, espanhol, italiano e português, com texto ao vivo enquanto você fala"),
     ("Use Menu, Pause, or Scroll Lock as a shortcut by itself, such as Caps Lock remapped to Menu", "Usa Menu, Pause ou Scroll Lock sozinho como atalho, por exemplo Caps Lock remapeado para Menu"),
     ("Use Insert, Home, End, Page Up, or Page Down as a shortcut by itself", "Usa Insert, Home, End, Page Up ou Page Down sozinho como atalho"),
     ("Shorten long pauses before the recording is turned into text, so slow computers paste sooner", "Encurta as pausas longas antes de o áudio virar texto, para que computadores lentos possam colar mais cedo"),

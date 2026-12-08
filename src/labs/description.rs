@@ -92,6 +92,9 @@ impl Feature {
             Self::ParakeetUltra => {
                 "Offer Parakeet Ultra, a tuned Parakeet v3 from Moondream, in the speech model list"
             }
+            Self::TinyAsr => {
+                "Offer TinyASR, a small offline model for English, Spanish, Italian, and Portuguese, with live words while you speak"
+            }
             Self::StandaloneSpecialKeys if cfg!(target_os = "windows") => {
                 "Use Insert, Home, End, Page Up, or Page Down as a shortcut by itself"
             }

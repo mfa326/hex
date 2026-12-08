@@ -2,7 +2,37 @@
 
 use std::borrow::Cow;
 
-use super::definitions::GgufArtifact;
+use super::definitions::{GgufArtifact, TinyAsrArtifact, TinyAsrFile};
+
+pub(super) const TINY_ASR_LANGUAGES: &[&str] = &["en", "es", "it", "pt"];
+
+/// TinyASR's multilingual model (int4 TZF7) and Silero VAD v6, pinned at the
+/// revision Hex's Android build uses. The archive checksums are the `.gz`
+/// files'; the uncompressed checksums are what Hex stores and loads.
+pub(super) const TINY_ASR_ARTIFACT: TinyAsrArtifact = TinyAsrArtifact {
+    revision: "074a32767c4e9a1088355399156372b38ee09354",
+    repository: "dkaraush/tinyasr",
+    asr: TinyAsrFile {
+        filename: Cow::Borrowed("en-es-it-pt.tzf"),
+        archive: Cow::Borrowed("models/en-es-it-pt.tzf.gz"),
+        archive_bytes: 32_201_841,
+        archive_sha256: Cow::Borrowed(
+            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+        ),
+        bytes: 36_923_569,
+        sha256: Cow::Borrowed("93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3"),
+    },
+    vad: TinyAsrFile {
+        filename: Cow::Borrowed("silero_vad.onnx"),
+        archive: Cow::Borrowed("models/silero_vad.onnx.gz"),
+        archive_bytes: 1_936_861,
+        archive_sha256: Cow::Borrowed(
+            "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        ),
+        bytes: 2_204_103,
+        sha256: Cow::Borrowed("f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"),
+    },
+};
 
 pub(super) const PARAKEET_V3_LANGUAGES: &[&str] = &[
     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",

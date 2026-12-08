@@ -594,6 +594,11 @@ pub(super) const KEYS: &[Key] = &[
         "Labs: Parakeet Ultra, Moondream's post-trained Parakeet v3, in the Local transcription picker; stays on while it is the dictation model",
     ),
     key(
+        "labs.tiny_asr",
+        Kind::Bool,
+        "Labs: TinyASR, a small offline streaming model for English, Spanish, Italian, and Portuguese, in the Local transcription picker; stays on while it is the dictation model (Windows and Linux)",
+    ),
+    key(
         "labs.standalone_special_keys",
         Kind::Bool,
         "Labs: shortcuts may use Menu, Pause, or Scroll Lock, alone or with modifiers (Linux); off puts such a shortcut back to its default",

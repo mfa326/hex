@@ -26,6 +26,8 @@ pub(crate) mod languages;
 pub(crate) mod local_transcriber;
 pub(crate) mod model_benchmarks;
 pub(crate) mod model_details;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) mod model_swap;
 pub(crate) mod models;
 pub(crate) mod other_model;
 pub(crate) mod pause_segmenter;
@@ -40,6 +42,8 @@ pub(crate) mod speech_detector;
 pub(crate) mod stream;
 pub(crate) mod stream_tuning;
 pub(crate) mod subtitle_credits;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(crate) mod tiny_asr;
 pub(crate) mod transcript;
 
 #[cfg(target_os = "macos")]
@@ -80,6 +84,13 @@ pub struct SpeechBackend {
     pub crash_fallback: bool,
 }
 
+/// How a loaded recognizer opens a live stream.
+#[derive(Clone)]
+pub(crate) enum StreamSetup {
+    Gguf(transcribe_cpp::StreamOptions),
+    TinyAsr,
+}
+
 #[cfg(target_os = "macos")]
 pub enum Transcriber {
     Gguf(Box<Parakeet>),
@@ -105,6 +116,9 @@ impl Transcriber {
                 .map(Box::new)
                 .map(Self::Gguf),
             ModelRuntime::AppleSpeech => AppleSpeech::load(selection).map(Self::AppleSpeech),
+            ModelRuntime::TinyAsr(_) => {
+                Err(color_eyre::eyre::eyre!("TinyASR is not available on macOS"))
+            }
         }
     }
 
@@ -285,6 +299,16 @@ impl WarmTranscriber {
         }
     }
 
+    /// How the warm model opens a live stream, when it can.
+    pub(crate) fn stream_setup(&self) -> Option<StreamSetup> {
+        self.stream_options().cloned().map(StreamSetup::Gguf)
+    }
+
+    /// Apple Speech and GGUF models let the engine cap pauses.
+    pub(crate) fn owns_pauses(&self) -> bool {
+        false
+    }
+
     /// Whether the warm model's family can stream on some device.
     pub(crate) fn supports_streaming(&self) -> bool {
         match &self.active {
@@ -303,15 +327,18 @@ impl WarmTranscriber {
 
     pub(crate) fn with_stream<R>(
         &mut self,
-        stream_options: &transcribe_cpp::StreamOptions,
+        setup: &StreamSetup,
         cancel: &transcribe_cpp::CancelToken,
         drive: impl FnOnce(&mut transcribe_cpp::Stream<'_>) -> R,
-    ) -> transcribe_cpp::Result<R> {
+    ) -> std::result::Result<R, String> {
+        let StreamSetup::Gguf(stream_options) = setup else {
+            return Err("the active transcriber cannot stream with TinyASR".into());
+        };
         match &mut self.active {
-            Some(Transcriber::Gguf(model)) => model.with_stream(stream_options, cancel, drive),
-            _ => Err(transcribe_cpp::Error::NotImplemented(
-                "the active transcriber cannot stream".into(),
-            )),
+            Some(Transcriber::Gguf(model)) => model
+                .with_stream(stream_options, cancel, drive)
+                .map_err(|error| error.to_string()),
+            _ => Err("the active transcriber cannot stream".into()),
         }
     }
 

@@ -342,7 +342,7 @@ fn model_row(ui: &Ui, p: Paint, entry: &Entry, language: &str) -> El {
 fn delete_button(ui: &Ui, p: Paint, entry: &Entry, free: bool) -> Option<El> {
     let def = &entry.def;
     let id = def.id;
-    let deletable = entry.state == State::Downloaded && free && def.runtime.is_gguf();
+    let deletable = entry.state == State::Downloaded && free && def.runtime.has_files();
     if !deletable {
         return None;
     }

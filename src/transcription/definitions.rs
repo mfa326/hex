@@ -17,8 +17,8 @@ use super::artifacts::{
     NEMOTRON_3_5_LANGUAGES, NEMOTRON_3_5_LOCALES, ORUKEET_ARTIFACT, PARAKEET_ULTRA_ARTIFACT,
     PARAKEET_UNIFIED_ENGLISH_ARTIFACT, PARAKEET_V2_ARTIFACT, PARAKEET_V3_ARTIFACT,
     PARAKEET_V3_LANGUAGES, QWEN_1_7B_ARTIFACT, QWEN_ARTIFACT, QWEN_LANGUAGES, QWENCLEO_ARTIFACT,
-    SENSEVOICE_ARTIFACT, UNDERDOG_BARK_3_CLEAN_ARTIFACT, UNDERDOG_BARK_3_PRO_ARTIFACT,
-    WHISPER_ARTIFACT,
+    SENSEVOICE_ARTIFACT, TINY_ASR_ARTIFACT, TINY_ASR_LANGUAGES, UNDERDOG_BARK_3_CLEAN_ARTIFACT,
+    UNDERDOG_BARK_3_PRO_ARTIFACT, WHISPER_ARTIFACT,
 };
 use super::languages::LANGUAGES;
 use super::models::TranscriptionModelId;
@@ -85,11 +85,63 @@ pub enum ModelRuntime {
     /// A GGUF file: the catalog's pinned artifact, or an import's own.
     Gguf(Cow<'static, GgufArtifact>),
     AppleSpeech,
+    /// TinyASR's two files (the recognizer and Silero VAD), not GGUF.
+    TinyAsr(TinyAsrArtifact),
 }
 
 impl ModelRuntime {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn is_gguf(&self) -> bool {
         matches!(self, Self::Gguf(_))
+    }
+
+    /// Whether Hex downloads and checks this model's own files (GGUF or
+    /// TinyASR), rather than the OS managing it.
+    pub fn has_files(&self) -> bool {
+        !matches!(self, Self::AppleSpeech)
+    }
+}
+
+/// One TinyASR file: the gzip archive pinned in its repository and the
+/// uncompressed file Hex stores.
+#[derive(Clone, Debug)]
+pub struct TinyAsrFile {
+    /// The name Hex stores the uncompressed file under.
+    pub filename: Cow<'static, str>,
+    /// The `.gz` name in the repository.
+    pub archive: Cow<'static, str>,
+    pub archive_bytes: u64,
+    pub archive_sha256: Cow<'static, str>,
+    pub bytes: u64,
+    pub sha256: Cow<'static, str>,
+}
+
+/// TinyASR's pinned model files, downloaded from its GitHub repository.
+#[derive(Clone, Debug)]
+pub struct TinyAsrArtifact {
+    pub revision: &'static str,
+    pub repository: &'static str,
+    pub asr: TinyAsrFile,
+    pub vad: TinyAsrFile,
+}
+
+impl TinyAsrArtifact {
+    /// The files in install order.
+    pub fn files(&self) -> [&TinyAsrFile; 2] {
+        [&self.asr, &self.vad]
+    }
+
+    /// The archive's raw URL under `repository`.
+    pub fn download_url(&self, file: &TinyAsrFile) -> String {
+        format!(
+            "https://raw.githubusercontent.com/{}/{}/{}",
+            self.repository, self.revision, file.archive
+        )
+    }
+
+    /// Every stored file's byte count, for download progress.
+    pub fn bytes(&self) -> u64 {
+        self.asr.bytes + self.vad.bytes
     }
 }
 
@@ -136,15 +188,27 @@ impl GgufArtifact {
 impl ModelDefinition {
     /// A catalog GGUF model, or an import that is on, present, and unchanged.
     pub fn available(&self) -> bool {
-        self.available_where(crate::labs::k_quant_models(), crate::labs::parakeet_ultra())
+        self.available_where(
+            crate::labs::k_quant_models(),
+            crate::labs::parakeet_ultra(),
+            crate::labs::tiny_asr(),
+        )
     }
 
-    /// [`available`] against `k_quants` and `parakeet_ultra` rather than this
-    /// process's Labs switches (Smaller model files, Parakeet Ultra), so a
-    /// test or `hex settings apply` can decide them from settings.
-    pub(crate) fn available_where(&self, k_quants: bool, parakeet_ultra: bool) -> bool {
+    /// [`available`] against `k_quants`, `parakeet_ultra`, and `tiny_asr`
+    /// rather than this process's Labs switches, so a test or
+    /// `hex settings apply` can decide them from settings.
+    pub(crate) fn available_where(
+        &self,
+        k_quants: bool,
+        parakeet_ultra: bool,
+        tiny_asr: bool,
+    ) -> bool {
         match (&self.runtime, self.id) {
             (ModelRuntime::AppleSpeech, _) => false,
+            (ModelRuntime::TinyAsr(_), _) => {
+                tiny_asr && cfg!(any(target_os = "windows", target_os = "linux"))
+            }
             (ModelRuntime::Gguf(_), TranscriptionModelId::Custom(id)) => {
                 super::custom_models::usable(id)
                     && (!super::custom_models::uses_k_quants(id) || k_quants)
@@ -246,6 +310,9 @@ impl ModelDefinition {
                 format!("{:.1} GB", artifact.bytes as f64 / 1_000_000_000.0)
             }
             ModelRuntime::Gguf(artifact) => format!("{} MB", artifact.bytes / 1_000_000),
+            ModelRuntime::TinyAsr(artifact) => {
+                format!("{} MB", artifact.bytes() / 1_000_000)
+            }
         }
     }
 
@@ -258,6 +325,7 @@ impl ModelDefinition {
                 super::readiness::vocabulary_use_for_architecture(artifact.architecture)
             }
             ModelRuntime::AppleSpeech => VocabularyUse::None,
+            ModelRuntime::TinyAsr(_) => VocabularyUse::None,
         }
     }
 
@@ -283,6 +351,7 @@ impl ModelDefinition {
         match &self.runtime {
             ModelRuntime::Gguf(artifact) => Some(artifact.bytes),
             ModelRuntime::AppleSpeech => None,
+            ModelRuntime::TinyAsr(artifact) => Some(artifact.bytes()),
         }
     }
 }
@@ -338,6 +407,19 @@ pub const MODELS: &[ModelDefinition] = &[
         // prompt input, so it is offered under Auto.
         accepts_language_hint: false,
         supports_language_detection: true,
+    },
+    ModelDefinition {
+        id: TranscriptionModelId::TinyAsr,
+        name: text("TinyASR"),
+        // The Android build's ~35 MB model streams from a 320 ms chunk; its
+        // speed is measured when the Windows/Linux build runs it.
+        realtime: "~10x",
+        word_error_rate: None,
+        streams: true,
+        runtime: ModelRuntime::TinyAsr(TINY_ASR_ARTIFACT),
+        languages: languages(TINY_ASR_LANGUAGES),
+        accepts_language_hint: true,
+        supports_language_detection: false,
     },
     ModelDefinition {
         id: TranscriptionModelId::Orukeet,

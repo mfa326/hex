@@ -219,6 +219,7 @@ pub(crate) fn install<S: 'static>(app: &mut rune::App<S>, place: Place) {
     .options(OverlayOptions {
         prewarm: cfg!(target_os = "macos")
             || crate::labs::live_text()
+            || crate::labs::tiny_asr()
             || crate::labs::failure_notices(),
         #[cfg(not(target_os = "macos"))]
         display: crate::rune_hud::display(),

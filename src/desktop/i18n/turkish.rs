@@ -1417,6 +1417,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Tell left and right Option, Command, Shift, and Control apart, so Right Command + Right Option doesn't trigger from the left keys", "Sol ve sağ Option, Command, Shift ve Control tuşlarını ayırt edin; böylece sağ Command + sağ Option sol tuşlarla tetiklenmez"),
     ("Show each speech model's error rate, language, and how it was tested, in the model list", "Model listesinde her konuşma modelinin hata oranını, dilini ve nasıl test edildiğini gösterin"),
     ("Offer Parakeet Ultra, a tuned Parakeet v3 from Moondream, in the speech model list", "Konuşma modeli listesinde Moondream'in ayarlanmış Parakeet v3 modeli Parakeet Ultra'yı sunun"),
+    ("TinyASR", "TinyASR"),
+    ("Offer TinyASR, a small offline model for English, Spanish, Italian, and Portuguese, with live words while you speak", "İngilizce, İspanyolca, İtalyanca ve Portekizce için konuşurken canlı sözcükler gösteren küçük çevrimdışı model TinyASR'ı sunun"),
     ("Use Menu, Pause, or Scroll Lock as a shortcut by itself, such as Caps Lock remapped to Menu", "Menu, Pause veya Scroll Lock tuşunu tek başına kısayol olarak kullanın (ör. Menu'ye eşlenmiş Caps Lock)"),
     ("Use Insert, Home, End, Page Up, or Page Down as a shortcut by itself", "Insert, Home, End, Page Up veya Page Down tuşunu tek başına kısayol olarak kullanın"),
     ("Shorten long pauses before the recording is turned into text, so slow computers paste sooner", "Kayıt metne dönüştürülmeden önce uzun duraklamaları kısaltın; böylece yavaş bilgisayarlar daha erken yapıştırır"),

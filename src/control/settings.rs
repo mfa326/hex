@@ -415,6 +415,11 @@ pub fn apply(
                 return Err(invalid(name, why));
             }
         }
+        "labs.tiny_asr" if !candidate.labs.tiny_asr => {
+            if let Some(why) = crate::labs::Feature::TinyAsr.off_refusal(settings) {
+                return Err(invalid(name, why));
+            }
+        }
         "show_dock_icon" => effects.push(Effect::DockIcon),
         "updates.channel" => effects.push(Effect::CheckForUpdates),
         _ => {}

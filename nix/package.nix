@@ -113,6 +113,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../.cargo
       ../build.rs
       ../crates
+      ../vendor/tinyasr
       ../src
       ../tests
       ../native

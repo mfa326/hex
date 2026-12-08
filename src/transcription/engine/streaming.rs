@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(not(target_os = "macos"))]
+use crate::transcription::local_transcriber::LiveStream;
 
 /// Feeds whatever part of the clip the stream has not seen, then finalizes.
 /// The clip is authoritative: a stream fed well past its trimmed end, or one
@@ -70,6 +72,54 @@ impl StreamFeed for transcribe_cpp::Stream<'_> {
             .into_iter()
             .map(str::to_string)
             .collect()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl StreamFeed for LiveStream<'_, '_> {
+    fn feed(&mut self, samples: &[f32]) -> Result<(), String> {
+        match self {
+            Self::Gguf(stream) => StreamFeed::feed(&mut **stream, samples),
+            Self::TinyAsr(stream) => stream.feed(samples),
+        }
+    }
+
+    fn finalize(&mut self) -> Result<String, String> {
+        match self {
+            Self::Gguf(stream) => StreamFeed::finalize(&mut **stream),
+            Self::TinyAsr(stream) => stream.finish(),
+        }
+    }
+
+    fn partial(&self) -> Partial {
+        match self {
+            Self::Gguf(stream) => StreamFeed::partial(&**stream),
+            Self::TinyAsr(stream) => {
+                let (stable, tentative) = stream.partial();
+                Partial { stable, tentative }
+            }
+        }
+    }
+
+    fn text_start_ms(&self) -> Option<u64> {
+        match self {
+            Self::Gguf(stream) => StreamFeed::text_start_ms(&**stream),
+            Self::TinyAsr(_) => None,
+        }
+    }
+
+    fn text_end_ms(&self) -> Option<u64> {
+        match self {
+            Self::Gguf(stream) => StreamFeed::text_end_ms(&**stream),
+            Self::TinyAsr(_) => None,
+        }
+    }
+
+    fn language_tags(&self) -> Vec<String> {
+        match self {
+            Self::Gguf(stream) => StreamFeed::language_tags(&**stream),
+            Self::TinyAsr(_) => Vec::new(),
+        }
     }
 }
 

@@ -1417,6 +1417,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Tell left and right Option, Command, Shift, and Control apart, so Right Command + Right Option doesn't trigger from the left keys", "Megkülönbözteti a bal és jobb Option, Command, Shift és Control billentyűt, így a jobb Command + jobb Option nem indul el a bal billentyűkről"),
     ("Show each speech model's error rate, language, and how it was tested, in the model list", "A modelllistában mutatja minden beszédmodell hibaarányát, nyelvét és tesztelésének módját"),
     ("Offer Parakeet Ultra, a tuned Parakeet v3 from Moondream, in the speech model list", "A Parakeet Ultra, a Moondream által hangolt Parakeet v3 felajánlása a beszédmodell-listában"),
+    ("TinyASR", "TinyASR"),
+    ("Offer TinyASR, a small offline model for English, Spanish, Italian, and Portuguese, with live words while you speak", "Kínálja fel a TinyASR-t, egy kis offline modellt angol, spanyol, olasz és portugál nyelvhez, beszéd közbeni élő szavakkal"),
     ("Use Menu, Pause, or Scroll Lock as a shortcut by itself, such as Caps Lock remapped to Menu", "A Menu, Pause vagy Scroll Lock önálló billentyűparancsként használata, például a Menu-re átképezett Caps Lock"),
     ("Use Insert, Home, End, Page Up, or Page Down as a shortcut by itself", "Az Insert, Home, End, Page Up vagy Page Down önálló billentyűparancsként használata"),
     ("Shorten long pauses before the recording is turned into text, so slow computers paste sooner", "Rövidíti a hosszú szüneteket, mielőtt a felvétel szöveggé alakul, így a lassú gépek hamarabb illesztenek be"),
