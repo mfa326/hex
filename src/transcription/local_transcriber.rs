@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -10,28 +9,44 @@ use crate::app_settings::TranscriptionDevice;
 use crate::transcription::gguf_session::{OfflineGgufSession, output_truncated};
 use crate::transcription::gpu_health;
 use crate::transcription::models::{
-    TranscriptionModelId, TranscriptionSelection, download_with_progress, model_path, validate,
+    ModelRuntime, TranscriptionModelId, TranscriptionSelection, download_with_progress, model_path,
+    validate,
 };
-use crate::transcription::{pad_gguf_samples, requires_closing_mark, trailing_silence_samples};
+use crate::transcription::{
+    StreamSetup, pad_gguf_samples, requires_closing_mark, trailing_silence_samples,
+};
+
+pub(crate) use crate::transcription::model_swap::ModelSwap;
 
 /// A word or segment's start and end (ms from the clip's start) and text.
 pub type TimedSpan = (i64, i64, String);
 
 pub struct LocalTranscriber {
-    session: OfflineGgufSession,
     selection: TranscriptionSelection,
-    options: RunOptions,
+    engine: Engine,
     device_label: String,
     /// Where it runs, for Settings and `hex status`.
     backend: crate::transcription::SpeechBackend,
+    /// The device setting it loaded for.
+    preference: TranscriptionDevice,
+}
+
+/// The recognizer a [`LocalTranscriber`] owns: transcribe.cpp's GGUF session,
+/// or TinyASR's two-file model.
+enum Engine {
+    Gguf(Box<GgufEngine>),
+    TinyAsr(Box<crate::transcription::tiny_asr::TinyAsrEngine>),
+}
+
+struct GgufEngine {
+    session: OfflineGgufSession,
+    options: RunOptions,
     max_audio_samples: Option<usize>,
-    /// The finest timestamps the model gives, for a capture's or a
-    /// meeting's word times.
+    /// The finest timestamps the model gives, for a capture's or a meeting's
+    /// word times.
     finest_timestamps: TimestampKind,
     /// The GPU it runs on; `None` on the CPU.
     gpu: Option<transcribe_cpp::Device>,
-    /// The device setting it loaded for.
-    preference: TranscriptionDevice,
     /// A warm run of [`PREWARM_SAMPLES`] once loaded, in milliseconds.
     warm_ms: u128,
     /// It loaded on the CPU because the GPU ran out of memory, as it does
@@ -40,6 +55,12 @@ pub struct LocalTranscriber {
     /// The GPU out-of-memory fallback it took mid-run, for the dictation
     /// engine to publish in Settings (#1984). Not saved.
     out_of_memory: Option<gpu_health::Failure>,
+}
+
+/// A live stream over the loaded recognizer.
+pub(crate) enum LiveStream<'s, 'm> {
+    Gguf(&'s mut transcribe_cpp::Stream<'m>),
+    TinyAsr(Box<crate::transcription::tiny_asr::TinyAsrStream<'m>>),
 }
 
 /// 1.5 s of silence: what loading runs to warm a model and time it.
@@ -384,9 +405,33 @@ impl LocalTranscriber {
         selection: &TranscriptionSelection,
         canceled: &AtomicBool,
     ) -> Result<Self> {
+        check_canceled(canceled)?;
+        let definition = validate(selection)?;
+        if let ModelRuntime::TinyAsr(_) = &definition.runtime {
+            if !crate::transcription::models::is_installed(&definition, &selection.language) {
+                return Err(eyre!(
+                    "{} is not installed; run `cargo run -- model install`",
+                    definition.name
+                ));
+            }
+            check_canceled(canceled)?;
+            let engine = crate::transcription::tiny_asr::TinyAsrEngine::load(selection)?;
+            return Ok(Self {
+                selection: selection.clone(),
+                engine: Engine::TinyAsr(Box::new(engine)),
+                device_label: "CPU (TinyASR)".into(),
+                backend: crate::transcription::SpeechBackend {
+                    kind: "cpu".into(),
+                    device: "TinyASR".into(),
+                    crash_fallback: false,
+                },
+                preference: device(),
+            });
+        }
         let loaded = Self::load_where(selection, canceled)?;
         gpu_health::set_auto_on_cpu(
-            loaded.preference == TranscriptionDevice::Auto && loaded.gpu.is_none(),
+            loaded.preference == TranscriptionDevice::Auto
+                && loaded.gguf().is_some_and(|g| g.gpu.is_none()),
         );
         Ok(loaded)
     }
@@ -425,7 +470,7 @@ impl LocalTranscriber {
         match on_gpu() {
             Ok(loaded) => {
                 if preference == TranscriptionDevice::Gpu
-                    && let Some(gpu) = &loaded.gpu
+                    && let Some(gpu) = loaded.gguf().and_then(|gguf| gguf.gpu.as_ref())
                 {
                     gpu_health::forget(gpu);
                 }
@@ -450,7 +495,9 @@ impl LocalTranscriber {
                         tracing::info!(
                             "the GPU ran out of memory; not remembering it as failed, Auto tries it again next load"
                         );
-                        loaded.gpu_full = true;
+                        if let Some(gguf) = loaded.gguf_mut() {
+                            gguf.gpu_full = true;
+                        }
                     } else {
                         gpu_health::record(gpu, &format!("{error:#}"));
                     }
@@ -524,28 +571,30 @@ impl LocalTranscriber {
         );
         let session = OfflineGgufSession::new(model)?;
         let mut transcriber = Self {
-            session,
             selection: selection.clone(),
-            options,
+            engine: Engine::Gguf(Box::new(GgufEngine {
+                session,
+                options,
+                max_audio_samples: crate::transcription::models::max_audio_chunk_samples(
+                    &architecture,
+                    capabilities.max_audio_ms,
+                ),
+                finest_timestamps: match capabilities.max_timestamp_kind {
+                    TimestampKind::Word | TimestampKind::Token => TimestampKind::Word,
+                    kind => kind,
+                },
+                gpu: matches!(
+                    device.device_type,
+                    transcribe_cpp::DeviceType::Gpu | transcribe_cpp::DeviceType::Igpu
+                )
+                .then(|| device.clone()),
+                warm_ms: 0,
+                gpu_full: false,
+                out_of_memory: None,
+            })),
             device_label,
             backend,
-            max_audio_samples: crate::transcription::models::max_audio_chunk_samples(
-                &architecture,
-                capabilities.max_audio_ms,
-            ),
-            finest_timestamps: match capabilities.max_timestamp_kind {
-                TimestampKind::Word | TimestampKind::Token => TimestampKind::Word,
-                kind => kind,
-            },
-            gpu: matches!(
-                device.device_type,
-                transcribe_cpp::DeviceType::Gpu | transcribe_cpp::DeviceType::Igpu
-            )
-            .then(|| device.clone()),
             preference,
-            warm_ms: 0,
-            gpu_full: false,
-            out_of_memory: None,
         };
         check_canceled(canceled)?;
         let started = Instant::now();
@@ -555,16 +604,33 @@ impl LocalTranscriber {
             "prewarmed local transcription model"
         );
         check_canceled(canceled)?;
-        transcriber
-            .session
-            .probe_stream(&transcriber.options, &path);
+        if let Some(gguf) = transcriber.gguf_mut() {
+            gguf.session.probe_stream(&gguf.options, &path);
+        }
         check_canceled(canceled)?;
         // Warm now, so this times the device rather than its first run's
         // shader compiles.
         let started = Instant::now();
         transcriber.warm_on_silence()?;
-        transcriber.warm_ms = started.elapsed().as_millis();
+        if let Engine::Gguf(gguf) = &mut transcriber.engine {
+            gguf.warm_ms = started.elapsed().as_millis();
+        }
         Ok(transcriber)
+    }
+
+    /// The GGUF engine, when this transcriber loaded one.
+    fn gguf(&self) -> Option<&GgufEngine> {
+        match &self.engine {
+            Engine::Gguf(gguf) => Some(gguf),
+            Engine::TinyAsr(_) => None,
+        }
+    }
+
+    fn gguf_mut(&mut self) -> Option<&mut GgufEngine> {
+        match &mut self.engine {
+            Engine::Gguf(gguf) => Some(gguf),
+            Engine::TinyAsr(_) => None,
+        }
     }
 
     /// Runs [`PREWARM_SAMPLES`] of silence through the model, without the
@@ -573,13 +639,16 @@ impl LocalTranscriber {
     /// that still runs to that cap ran the whole graph on the device, so
     /// that is a warm model, not a failed device.
     fn warm_on_silence(&mut self) -> Result<()> {
-        let run = |this: &mut Self| {
-            this.session
-                .warm(&vec![0.0; PREWARM_SAMPLES], &this.options)
+        let result = {
+            let Some(gguf) = self.gguf_mut() else {
+                return Ok(());
+            };
+            gguf.session
+                .warm(&vec![0.0; PREWARM_SAMPLES], &gguf.options)
                 .map(drop)
                 .wrap_err("transcription failed")
         };
-        let result = match run(self) {
+        let result = match result {
             // A GPU that fails mid-run reloads on the CPU, as a transcript
             // does; the CPU model is warmed by its own load.
             Err(error) if self.gpu_failed(&error) => self.recover_on_cpu(&error),
@@ -597,38 +666,64 @@ impl LocalTranscriber {
         }
     }
 
-    pub(crate) fn stream_options(&self) -> Option<&transcribe_cpp::StreamOptions> {
-        self.session.stream_options()
+    /// How to open a live stream, when this model can stream.
+    pub(crate) fn stream_setup(&self) -> Option<StreamSetup> {
+        match &self.engine {
+            Engine::Gguf(gguf) => gguf
+                .session
+                .stream_options()
+                .cloned()
+                .map(StreamSetup::Gguf),
+            Engine::TinyAsr(_) => Some(StreamSetup::TinyAsr),
+        }
+    }
+
+    /// Whether the model brings its own pause handling, so the engine must not
+    /// cap pauses before feeding it. TinyASR runs Silero VAD over the audio.
+    pub(crate) fn owns_pauses(&self) -> bool {
+        matches!(self.engine, Engine::TinyAsr(_))
     }
 
     /// Whether this model's family can stream on some device.
     pub(crate) fn supports_streaming(&self) -> bool {
-        self.session.supports_streaming()
+        match &self.engine {
+            Engine::Gguf(gguf) => gguf.session.supports_streaming(),
+            Engine::TinyAsr(_) => true,
+        }
     }
 
     /// Re-probes the live stream when Labs › Faster live text or an env
     /// override changed, so the next capture streams with it.
     pub(crate) fn refresh_stream(&mut self) {
-        self.session.refresh_stream(&self.options);
+        if let Some(gguf) = self.gguf_mut() {
+            gguf.session.refresh_stream(&gguf.options);
+        }
     }
 
     /// Silence a live stream of this model hears before it finalizes, the
     /// same trailing silence its whole-clip runs get.
     pub(crate) fn stream_trailing_silence(&self) -> usize {
-        trailing_silence_samples(Some(self.model_id()))
+        match self.engine {
+            Engine::TinyAsr(_) => 0,
+            Engine::Gguf(_) => trailing_silence_samples(Some(self.model_id())),
+        }
     }
 
     /// Whether a live stream of this model must end its text with closing
     /// sentence punctuation before it is trusted, as Unified English's does
     /// (issue 1933).
     pub(crate) fn stream_requires_closing_mark(&self) -> bool {
-        requires_closing_mark(Some(self.model_id()))
+        match self.engine {
+            Engine::TinyAsr(_) => false,
+            Engine::Gguf(_) => requires_closing_mark(Some(self.model_id())),
+        }
     }
 
     /// Whether this model streams with Parakeet's buffered chunk menus, whose
     /// first-word timestamp lags its audio.
     pub(crate) fn streams_buffered_parakeet(&mut self) -> bool {
-        self.session.streams_buffered_parakeet()
+        self.gguf_mut()
+            .is_some_and(|gguf| gguf.session.streams_buffered_parakeet())
     }
 
     /// The model this transcriber was loaded for.
@@ -638,12 +733,30 @@ impl LocalTranscriber {
 
     pub(crate) fn with_stream<R>(
         &mut self,
-        stream_options: &transcribe_cpp::StreamOptions,
+        setup: &StreamSetup,
         cancel: &transcribe_cpp::CancelToken,
-        drive: impl FnOnce(&mut transcribe_cpp::Stream<'_>) -> R,
-    ) -> transcribe_cpp::Result<R> {
-        self.session
-            .with_stream(&self.options, stream_options, cancel, drive)
+        drive: impl FnOnce(&mut LiveStream<'_, '_>) -> R,
+    ) -> std::result::Result<R, String> {
+        match setup {
+            StreamSetup::Gguf(stream_options) => {
+                let Some(gguf) = self.gguf_mut() else {
+                    return Err("the loaded model cannot stream".into());
+                };
+                gguf.session
+                    .with_stream(&gguf.options, stream_options, cancel, |stream| {
+                        drive(&mut LiveStream::Gguf(stream))
+                    })
+                    .map_err(|error| error.to_string())
+            }
+            StreamSetup::TinyAsr => {
+                let Engine::TinyAsr(tiny) = &mut self.engine else {
+                    return Err("the loaded model cannot stream".into());
+                };
+                Ok(drive(&mut LiveStream::TinyAsr(Box::new(
+                    tiny.stream(cancel),
+                ))))
+            }
+        }
     }
 
     /// The selection this model was loaded for, so the transcription engine
@@ -659,13 +772,16 @@ impl LocalTranscriber {
     /// The out-of-memory fallback this model took, for the dictation engine
     /// to publish in Settings (#1984). `None` on a GPU.
     pub(crate) fn out_of_memory(&self) -> Option<&gpu_health::Failure> {
-        self.out_of_memory.as_ref()
+        self.gguf().and_then(|gguf| gguf.out_of_memory.as_ref())
     }
 
     /// Brings an idle model's weights back before audio arrives, as loading
     /// does; a model that ran recently is already warm.
     pub(crate) fn prewarm(&mut self) -> Result<()> {
-        if self.session.ran_recently() {
+        let Some(gguf) = self.gguf() else {
+            return Ok(());
+        };
+        if gguf.session.ran_recently() {
             return Ok(());
         }
         self.warm_on_silence()
@@ -675,7 +791,9 @@ impl LocalTranscriber {
     /// Transcribes a complete 16 kHz clip, padded as a dictation's clip is:
     /// the minimum duration, then Unified English's trailing silence.
     pub(crate) fn transcribe_clip(&mut self, mut samples: Vec<f32>) -> Result<String> {
-        pad_gguf_samples(&mut samples, Some(self.model_id()));
+        if self.gguf().is_some() {
+            pad_gguf_samples(&mut samples, Some(self.model_id()));
+        }
         self.transcribe(&samples)
     }
 
@@ -686,19 +804,33 @@ impl LocalTranscriber {
         &mut self,
         mut samples: Vec<f32>,
     ) -> Result<crate::transcription::transcript::Transcript> {
+        if let Engine::TinyAsr(tiny) = &self.engine {
+            return tiny.transcript(&samples);
+        }
         pad_gguf_samples(&mut samples, Some(self.model_id()));
         let options = RunOptions {
-            timestamps: self.finest_timestamps,
-            ..self.options.clone()
+            timestamps: self
+                .gguf()
+                .map_or(TimestampKind::Segment, |gguf| gguf.finest_timestamps),
+            ..self
+                .gguf()
+                .map_or_else(RunOptions::default, |gguf| gguf.options.clone())
         };
-        match self
+        let max_audio_samples = self.gguf().and_then(|gguf| gguf.max_audio_samples);
+        let Some(gguf) = self.gguf_mut() else {
+            unreachable!("a non-TinyASR transcriber has a GGUF engine");
+        };
+        match gguf
             .session
-            .transcribe_chunked_timed(&samples, &options, self.max_audio_samples)
+            .transcribe_chunked_timed(&samples, &options, max_audio_samples)
         {
             Err(error) if self.gpu_failed(&error) => {
                 self.recover_on_cpu(&error)?;
-                self.session
-                    .transcribe_chunked_timed(&samples, &options, self.max_audio_samples)
+                let Some(gguf) = self.gguf_mut() else {
+                    unreachable!("recover_on_cpu keeps a GGUF engine");
+                };
+                gguf.session
+                    .transcribe_chunked_timed(&samples, &options, max_audio_samples)
             }
             result => result,
         }
@@ -707,7 +839,12 @@ impl LocalTranscriber {
     /// The finest native timings this model gives, as a timed request needs
     /// them. Never the level a caller asked for.
     pub(crate) fn timestamps(&self) -> crate::transcription::transcript::TimestampLevel {
-        crate::transcription::gguf_session::timestamp_level(self.finest_timestamps)
+        match self.gguf() {
+            Some(gguf) => {
+                crate::transcription::gguf_session::timestamp_level(gguf.finest_timestamps)
+            }
+            None => crate::transcription::transcript::TimestampLevel::Word,
+        }
     }
 
     pub fn device_label(&self) -> &str {
@@ -717,6 +854,17 @@ impl LocalTranscriber {
     /// Where this model runs, for `hex status` and Settings.
     pub(crate) fn backend(&self) -> &crate::transcription::SpeechBackend {
         &self.backend
+    }
+
+    /// The Settings › Speech engine choice this model loaded for.
+    pub(crate) fn preference(&self) -> TranscriptionDevice {
+        self.preference
+    }
+
+    /// Whether this GGUF model loaded on the CPU only because the GPU had no
+    /// room for it beside the running model (#1170).
+    pub(crate) fn gpu_full(&self) -> bool {
+        self.gguf().is_some_and(|gguf| gguf.gpu_full)
     }
 
     /// Text and word times (ms from the clip's start) for a capture, in
@@ -742,12 +890,17 @@ impl LocalTranscriber {
         &mut self,
         mut samples: Vec<f32>,
     ) -> Result<crate::transcription::transcript::Transcript> {
-        crate::dictation::pad_for_parakeet(&mut samples);
+        if self.gguf().is_some() {
+            crate::dictation::pad_for_parakeet(&mut samples);
+        }
         self.timed(&samples)
     }
 
     /// Text, segments, and words, in chunks the model takes whole.
     fn timed(&mut self, samples: &[f32]) -> Result<crate::transcription::transcript::Transcript> {
+        if let Engine::TinyAsr(tiny) = &self.engine {
+            return tiny.transcript(samples);
+        }
         match self.timed_here(samples) {
             Err(error) if self.gpu_failed(&error) => {
                 self.recover_on_cpu(&error)?;
@@ -760,17 +913,23 @@ impl LocalTranscriber {
     /// Whether this model runs on an integrated GPU slow enough that the
     /// CPU may be faster.
     fn slow_igpu(&self) -> bool {
-        self.warm_ms > SLOW_WARM_MS
-            && self
-                .gpu
-                .as_ref()
-                .is_some_and(|gpu| gpu.device_type == transcribe_cpp::DeviceType::Igpu)
+        self.gguf().is_some_and(|gguf| {
+            gguf.warm_ms > SLOW_WARM_MS
+                && gguf
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| gpu.device_type == transcribe_cpp::DeviceType::Igpu)
+        })
     }
 
     /// This model, or the same one on the CPU when the CPU runs it faster;
     /// then the GPU is remembered as slow, so later loads go straight to the
     /// CPU (#484).
     fn or_faster_cpu(self, canceled: &AtomicBool) -> Self {
+        let Some(gguf) = self.gguf() else {
+            return self;
+        };
+        let (gpu_ms, gpu) = (gguf.warm_ms, gguf.gpu.clone());
         let cpu = match Self::load_on(
             &self.selection,
             Backend::Cpu,
@@ -787,21 +946,19 @@ impl LocalTranscriber {
                 return self;
             }
         };
+        let cpu_ms = cpu.gguf().map_or(0, |gguf| gguf.warm_ms);
         tracing::info!(
-            gpu_ms = self.warm_ms,
-            cpu_ms = cpu.warm_ms,
+            gpu_ms,
+            cpu_ms,
             "timed a warm 1.5 s run on the integrated GPU and the CPU"
         );
-        if cpu.warm_ms >= self.warm_ms {
+        if cpu_ms >= gpu_ms {
             return self;
         }
-        if let Some(gpu) = &self.gpu {
+        if let Some(gpu) = &gpu {
             gpu_health::record_slow(
                 gpu,
-                &format!(
-                    "a warm 1.5 s run took {} ms on the GPU and {} ms on the CPU",
-                    self.warm_ms, cpu.warm_ms
-                ),
+                &format!("a warm 1.5 s run took {gpu_ms} ms on the GPU and {cpu_ms} ms on the CPU"),
             );
         }
         cpu
@@ -809,7 +966,8 @@ impl LocalTranscriber {
 
     /// Whether `error` came from the GPU this model runs on failing.
     fn gpu_failed(&self, error: &color_eyre::eyre::Report) -> bool {
-        self.gpu.is_some() && gpu_health::device_error(error)
+        self.gguf()
+            .is_some_and(|gguf| gguf.gpu.is_some() && gpu_health::device_error(error))
     }
 
     /// Reloads this model on the CPU after its GPU failed mid-run (a hang
@@ -821,7 +979,10 @@ impl LocalTranscriber {
             error = format!("{error:#}"),
             "the GPU failed while transcribing; reloading the model on the CPU"
         );
-        let gpu = self.gpu.take();
+        let Some(gguf) = self.gguf_mut() else {
+            return Ok(());
+        };
+        let gpu = gguf.gpu.take();
         let mut cpu = Self::load_on(
             &self.selection,
             Backend::Cpu,
@@ -829,9 +990,11 @@ impl LocalTranscriber {
             self.preference,
             &AtomicBool::new(false),
         )?;
-        if let Some(gpu) = &gpu {
+        if let Some(gpu) = &gpu
+            && let Some(gguf) = cpu.gguf_mut()
+        {
             if gpu_health::out_of_memory(error) {
-                cpu.out_of_memory = Some(gpu_health::out_of_memory_failure(
+                gguf.out_of_memory = Some(gpu_health::out_of_memory_failure(
                     gpu,
                     &format!("{error:#}"),
                 ));
@@ -851,10 +1014,13 @@ impl LocalTranscriber {
         use crate::transcription::gguf_session::{chunk_ranges, sample_offset_ms};
         use crate::transcription::transcript::TranscriptSegment;
         const CHUNK: usize = 30 * 16_000;
-        let chunk = self.max_audio_samples.map_or(CHUNK, |max| max.min(CHUNK));
+        let Some(gguf) = self.gguf() else {
+            return Err(eyre!("the loaded model has no GGUF session"));
+        };
+        let chunk = gguf.max_audio_samples.map_or(CHUNK, |max| max.min(CHUNK));
         let options = RunOptions {
-            timestamps: self.finest_timestamps,
-            ..self.options.clone()
+            timestamps: gguf.finest_timestamps,
+            ..gguf.options.clone()
         };
         let span = |offset: i64, t0: i64, t1: i64, text: String| {
             let text = text.trim().to_owned();
@@ -875,10 +1041,14 @@ impl LocalTranscriber {
             if crate::transcription::speech_detector::holds_no_speech(piece) {
                 continue;
             }
-            let transcript = self
-                .session
-                .run(piece, &options)
-                .wrap_err("transcription failed")?;
+            let transcript = {
+                let Some(gguf) = self.gguf_mut() else {
+                    return Err(eyre!("the loaded model has no GGUF session"));
+                };
+                gguf.session
+                    .run(piece, &options)
+                    .wrap_err("transcription failed")?
+            };
             let text = transcript.text.trim();
             if !text.is_empty() {
                 texts.push(text.to_owned());
@@ -901,9 +1071,15 @@ impl LocalTranscriber {
     }
 
     pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
+        if let Engine::TinyAsr(tiny) = &self.engine {
+            return tiny.transcribe(samples);
+        }
         let run = |this: &mut Self| {
-            this.session
-                .transcribe_chunked(samples, &this.options, this.max_audio_samples)
+            let Some(gguf) = this.gguf_mut() else {
+                return Err(eyre!("the loaded model has no GGUF session"));
+            };
+            gguf.session
+                .transcribe_chunked(samples, &gguf.options, gguf.max_audio_samples)
         };
         match run(self) {
             Err(error) if self.gpu_failed(&error) => {
@@ -952,514 +1128,6 @@ fn check_canceled(canceled: &AtomicBool) -> Result<()> {
         return Err(eyre!("model load was canceled"));
     }
     Ok(())
-}
-
-/// A model loading on a worker thread.
-type Loading = std::sync::mpsc::Receiver<std::result::Result<LocalTranscriber, String>>;
-/// An in-place engine reload confirming whether it committed.
-type Reloading = std::sync::mpsc::Receiver<std::result::Result<(), String>>;
-
-fn spawn_model_load(selection: TranscriptionSelection, cancel: Arc<AtomicBool>) -> Result<Loading> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("hex-model-swap".into())
-        .spawn(move || {
-            let _ = sender.send(
-                LocalTranscriber::load_cancellable(&selection, &cancel)
-                    .map_err(|error| format!("{error:#}")),
-            );
-        })?;
-    Ok(receiver)
-}
-
-enum SwapState {
-    /// Running `(loaded, device)` with no swap in flight.
-    Idle,
-    /// Loading `wanted` beside the running model on one worker thread.
-    /// A newer `want` sets `cancel` and records the newest target in `queued`
-    /// so two loads never race for VRAM at the same time.
-    Loading {
-        wanted: TranscriptionSelection,
-        device: TranscriptionDevice,
-        cancel: Arc<AtomicBool>,
-        receiver: Loading,
-        queued: Option<(TranscriptionSelection, TranscriptionDevice)>,
-    },
-    /// Loaded beside the running model and waiting for the listener to go
-    /// idle so it can swap in.
-    Ready {
-        selection: TranscriptionSelection,
-        transcriber: Box<LocalTranscriber>,
-    },
-    /// Loading beside the running model found the GPU full: waiting for the
-    /// listener to go idle so the engine can drop its model and reload
-    /// `selection` in place (#1170).
-    NeedsReload {
-        selection: TranscriptionSelection,
-        device: TranscriptionDevice,
-    },
-    /// The engine is reloading `wanted` in place; `loaded` advances only once
-    /// `receiver` confirms `Ok(())`.
-    Reloading {
-        wanted: TranscriptionSelection,
-        device: TranscriptionDevice,
-        receiver: Reloading,
-        queued: Option<(TranscriptionSelection, TranscriptionDevice)>,
-    },
-}
-
-/// A running listener's model: the one it transcribes with, and the one it
-/// changes to. A new selection loads on one worker thread while dictation goes
-/// on with the old model; the listener swaps it in once nothing records or
-/// waits on the old one. A model the host already prepared skips the load.
-pub(crate) struct ModelSwap {
-    loaded: TranscriptionSelection,
-    /// The device setting the running model loaded for.
-    device: TranscriptionDevice,
-    state: SwapState,
-}
-
-impl ModelSwap {
-    pub(crate) fn new(loaded: &TranscriptionSelection) -> Self {
-        Self {
-            loaded: super::custom_models::runnable(loaded),
-            device: device(),
-            state: SwapState::Idle,
-        }
-    }
-
-    /// The selection and device setting the listener will transcribe with
-    /// once swaps settle.
-    fn target(&self) -> (&TranscriptionSelection, TranscriptionDevice) {
-        match &self.state {
-            SwapState::Idle => (&self.loaded, self.device),
-            SwapState::Loading {
-                wanted,
-                device,
-                cancel,
-                queued,
-                ..
-            } => match queued {
-                Some((selection, device)) => (selection, *device),
-                None if cancel.load(Ordering::Acquire) => (&self.loaded, self.device),
-                None => (wanted, *device),
-            },
-            SwapState::Ready {
-                selection,
-                transcriber,
-            } => (selection, transcriber.preference),
-            SwapState::NeedsReload { selection, device } => (selection, *device),
-            SwapState::Reloading {
-                wanted,
-                device,
-                queued,
-                ..
-            } => match queued {
-                Some((selection, device)) => (selection, *device),
-                None => (wanted, *device),
-            },
-        }
-    }
-
-    /// A model the host loaded for `selection` (Linux prepares models
-    /// beside the listener; Windows lets the listener load them).
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
-    pub(crate) fn offer(
-        &mut self,
-        selection: &TranscriptionSelection,
-        transcriber: LocalTranscriber,
-    ) {
-        if let SwapState::Loading { cancel, .. } = &self.state {
-            cancel.store(true, Ordering::Release);
-        }
-        self.place(selection.clone(), transcriber);
-    }
-
-    /// Keeps a loaded model to swap in, unless it fell back to the CPU only
-    /// because the running model fills the GPU: then it is dropped, and the
-    /// engine reloads the selection once its own model is gone.
-    fn place(&mut self, selection: TranscriptionSelection, transcriber: LocalTranscriber) {
-        if transcriber.gpu_full {
-            tracing::info!(
-                "the GPU has no room for the new model beside the running one; loading it in its place"
-            );
-            let device = transcriber.preference;
-            drop(transcriber);
-            self.state = SwapState::NeedsReload { selection, device };
-        } else {
-            self.state = SwapState::Ready {
-                selection,
-                transcriber: Box::new(transcriber),
-            };
-        }
-    }
-
-    /// Settings now select `selection`; loads it unless it is already the
-    /// target.
-    pub(crate) fn want(&mut self, selection: &TranscriptionSelection) {
-        self.want_with(selection, spawn_model_load);
-    }
-
-    fn want_with(
-        &mut self,
-        selection: &TranscriptionSelection,
-        spawn: impl FnOnce(TranscriptionSelection, Arc<AtomicBool>) -> Result<Loading>,
-    ) {
-        // An import that can't run stays saved; the listener runs the
-        // default model meanwhile.
-        let selection = super::custom_models::runnable(selection);
-        let next_device = device();
-        if (&selection, next_device) == self.target() {
-            return;
-        }
-        match &mut self.state {
-            SwapState::Loading { cancel, queued, .. } => {
-                // Never overlap two background loads: cancel the stale one and
-                // start the newest target once it exits.
-                cancel.store(true, Ordering::Release);
-                *queued = if selection == self.loaded && next_device == self.device {
-                    None
-                } else {
-                    Some((selection, next_device))
-                };
-                return;
-            }
-            SwapState::Reloading {
-                wanted,
-                device,
-                queued,
-                ..
-            } => {
-                // Wait for the engine's in-place reload to settle before
-                // starting another load beside it.
-                *queued = if selection == *wanted && next_device == *device {
-                    None
-                } else {
-                    Some((selection, next_device))
-                };
-                return;
-            }
-            SwapState::Idle | SwapState::Ready { .. } | SwapState::NeedsReload { .. } => {}
-        }
-        if selection == self.loaded && next_device == self.device {
-            self.state = SwapState::Idle;
-            return;
-        }
-        self.start_load_with(selection, next_device, spawn);
-    }
-
-    fn start_load_with(
-        &mut self,
-        selection: TranscriptionSelection,
-        next_device: TranscriptionDevice,
-        spawn: impl FnOnce(TranscriptionSelection, Arc<AtomicBool>) -> Result<Loading>,
-    ) {
-        let cancel = Arc::new(AtomicBool::new(false));
-        match spawn(selection.clone(), cancel.clone()) {
-            Ok(receiver) => {
-                self.state = SwapState::Loading {
-                    wanted: selection,
-                    device: next_device,
-                    cancel,
-                    receiver,
-                    queued: None,
-                };
-            }
-            Err(error) => {
-                tracing::warn!(%error, "could not load the new transcription model");
-                self.state = SwapState::Idle;
-            }
-        }
-    }
-
-    /// Collects a finished load or in-place engine reload; a failure keeps the
-    /// current model and reports it unless superseded.
-    pub(crate) fn poll(&mut self) -> Option<SwapFailed> {
-        self.poll_with(spawn_model_load)
-    }
-
-    fn poll_with(
-        &mut self,
-        spawn: impl FnOnce(TranscriptionSelection, Arc<AtomicBool>) -> Result<Loading>,
-    ) -> Option<SwapFailed> {
-        match &self.state {
-            SwapState::Loading { receiver, .. } => {
-                let result = match receiver.try_recv() {
-                    Ok(result) => result,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        Err("the model loader stopped unexpectedly".into())
-                    }
-                };
-                let SwapState::Loading {
-                    wanted,
-                    cancel,
-                    queued,
-                    ..
-                } = std::mem::replace(&mut self.state, SwapState::Idle)
-                else {
-                    unreachable!();
-                };
-                if cancel.load(Ordering::Acquire) {
-                    drop(result);
-                    if let Some((next_sel, next_dev)) = queued
-                        && (next_sel != self.loaded || next_dev != self.device)
-                    {
-                        self.start_load_with(next_sel, next_dev, spawn);
-                    }
-                    return None;
-                }
-                match result {
-                    Ok(transcriber) => {
-                        self.place(wanted, transcriber);
-                        None
-                    }
-                    Err(error) => Some(SwapFailed {
-                        wanted,
-                        kept: self.loaded.clone(),
-                        error: format!("could not switch the transcription model: {error}"),
-                    }),
-                }
-            }
-            SwapState::Reloading { receiver, .. } => {
-                let result = match receiver.try_recv() {
-                    Ok(result) => result,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        Err("the transcription engine stopped".into())
-                    }
-                };
-                let SwapState::Reloading {
-                    wanted,
-                    device,
-                    queued,
-                    ..
-                } = std::mem::replace(&mut self.state, SwapState::Idle)
-                else {
-                    unreachable!();
-                };
-                match result {
-                    Ok(()) => {
-                        self.loaded = wanted;
-                        self.device = device;
-                        if let Some((next_sel, next_dev)) = queued
-                            && (next_sel != self.loaded || next_dev != self.device)
-                        {
-                            self.start_load_with(next_sel, next_dev, spawn);
-                        }
-                        None
-                    }
-                    Err(error) => {
-                        if let Some((next_sel, next_dev)) = queued {
-                            if next_sel != self.loaded || next_dev != self.device {
-                                self.start_load_with(next_sel, next_dev, spawn);
-                            }
-                            None
-                        } else {
-                            Some(SwapFailed {
-                                wanted,
-                                kept: self.loaded.clone(),
-                                error: format!("could not switch the transcription model: {error}"),
-                            })
-                        }
-                    }
-                }
-            }
-            SwapState::Idle | SwapState::Ready { .. } | SwapState::NeedsReload { .. } => None,
-        }
-    }
-
-    /// The model to swap in now, if one is ready.
-    pub(crate) fn take_ready(&mut self) -> Option<LocalTranscriber> {
-        if !matches!(self.state, SwapState::Ready { .. }) {
-            return None;
-        }
-        let SwapState::Ready {
-            selection,
-            transcriber,
-        } = std::mem::replace(&mut self.state, SwapState::Idle)
-        else {
-            unreachable!();
-        };
-        self.loaded = selection;
-        self.device = transcriber.preference;
-        Some(*transcriber)
-    }
-
-    /// Starts an in-place engine reload when the GPU had no room for two
-    /// copies ([`TranscriptionEngine::reload`]). `loaded` advances only once
-    /// the returned receiver confirms `Ok(())` in [`Self::poll`].
-    ///
-    /// [`TranscriptionEngine::reload`]: crate::transcription::engine::TranscriptionEngine::reload
-    pub(crate) fn start_reload(
-        &mut self,
-        reload: impl FnOnce(TranscriptionSelection) -> Result<Reloading>,
-    ) {
-        if !matches!(self.state, SwapState::NeedsReload { .. }) {
-            return;
-        }
-        let SwapState::NeedsReload { selection, device } =
-            std::mem::replace(&mut self.state, SwapState::Idle)
-        else {
-            unreachable!();
-        };
-        match reload(selection.clone()) {
-            Ok(receiver) => {
-                self.state = SwapState::Reloading {
-                    wanted: selection,
-                    device,
-                    receiver,
-                    queued: None,
-                };
-            }
-            Err(error) => {
-                tracing::warn!(%error, "could not replace the transcription model");
-            }
-        }
-    }
-}
-
-/// A model change that failed to load; the listener still runs `kept`.
-/// Windows hands it to the host, which puts settings back on `kept`; Linux
-/// only reports the error.
-#[derive(Debug)]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-pub(crate) struct SwapFailed {
-    pub(crate) wanted: TranscriptionSelection,
-    pub(crate) kept: TranscriptionSelection,
-    pub(crate) error: String,
-}
-
-#[cfg(test)]
-mod model_swap_tests {
-    use super::*;
-    use crate::transcription::models::TranscriptionModelId;
-
-    fn lang(code: &str) -> TranscriptionSelection {
-        TranscriptionSelection {
-            model: TranscriptionModelId::default(),
-            language: code.into(),
-        }
-    }
-
-    #[test]
-    fn an_unchanged_selection_loads_nothing() {
-        let selection = lang("en");
-        let mut swap = ModelSwap::new(&selection);
-        swap.want(&selection);
-        assert!(matches!(swap.state, SwapState::Idle));
-        assert!(swap.take_ready().is_none());
-        assert!(swap.poll().is_none());
-    }
-
-    #[test]
-    fn a_model_without_room_on_the_gpu_reloads_in_place_and_commits_loaded_on_ok() {
-        let old = lang("en");
-        let new = lang("de");
-        let mut swap = ModelSwap::new(&old);
-        swap.state = SwapState::NeedsReload {
-            selection: new.clone(),
-            device: device(),
-        };
-        // Already the target: nothing loads beside the running model.
-        swap.want(&new);
-        assert!(matches!(swap.state, SwapState::NeedsReload { .. }));
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut started = Vec::new();
-        swap.start_reload(|sel| {
-            started.push(sel);
-            Ok(rx)
-        });
-        assert_eq!(started.len(), 1);
-        assert_eq!(started[0], new);
-        // `loaded` has NOT advanced yet while the engine reload is in flight.
-        assert_eq!(swap.loaded, old);
-        assert!(matches!(swap.state, SwapState::Reloading { .. }));
-        // Repeated want(&new) while reloading does nothing.
-        swap.want(&new);
-        assert!(swap.poll().is_none());
-
-        // Engine confirms commit -> `loaded` advances and state returns to Idle.
-        tx.send(Ok(())).unwrap();
-        assert!(swap.poll().is_none());
-        assert_eq!(swap.loaded, new);
-        assert!(matches!(swap.state, SwapState::Idle));
-        swap.want(&new);
-        assert!(matches!(swap.state, SwapState::Idle));
-    }
-
-    #[test]
-    fn a_failed_in_place_reload_does_not_advance_loaded_and_reports_failure() {
-        let old = lang("en");
-        let new = lang("de");
-        let mut swap = ModelSwap::new(&old);
-        swap.state = SwapState::NeedsReload {
-            selection: new.clone(),
-            device: device(),
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        swap.start_reload(|_| Ok(rx));
-        tx.send(Err("out of memory".into())).unwrap();
-
-        let failed = swap.poll().expect("reload failure must be reported");
-        assert_eq!(failed.wanted, new);
-        assert_eq!(failed.kept, old);
-        assert!(failed.error.contains("out of memory"));
-        assert_eq!(swap.loaded, old, "failed reload must not advance loaded");
-        assert!(matches!(swap.state, SwapState::Idle));
-    }
-
-    #[test]
-    fn overlapping_wants_cancel_the_stale_load_and_start_the_newest_after_it_exits() {
-        let a = lang("en");
-        let b = lang("de");
-        let c = lang("fr");
-        let mut swap = ModelSwap::new(&a);
-
-        let mut spawns: Vec<(TranscriptionSelection, Arc<AtomicBool>)> = Vec::new();
-        let (tx_b, rx_b) = std::sync::mpsc::channel();
-        swap.want_with(&b, |sel, cancel| {
-            spawns.push((sel, cancel));
-            Ok(rx_b)
-        });
-        assert_eq!(spawns.len(), 1);
-        assert_eq!(spawns[0].0, b);
-        assert!(!spawns[0].1.load(Ordering::Acquire));
-
-        // Second want while B is still loading must NOT spawn a second thread;
-        // it cancels B and queues C.
-        swap.want_with(&c, |_, _| panic!("must not overlap two loads"));
-        assert!(
-            spawns[0].1.load(Ordering::Acquire),
-            "stale load is canceled"
-        );
-        assert_eq!(swap.target().0, &c);
-
-        // When B finishes (even with an error), its result is fenced off and C
-        // starts cleanly in its place.
-        tx_b.send(Err("canceled".into())).unwrap();
-        let (tx_c, rx_c) = std::sync::mpsc::channel();
-        let failed = swap.poll_with(|sel, cancel| {
-            spawns.push((sel, cancel));
-            Ok(rx_c)
-        });
-        assert!(failed.is_none(), "canceled load must not emit SwapFailed");
-        assert_eq!(spawns.len(), 2);
-        assert_eq!(spawns[1].0, c);
-        assert!(!spawns[1].1.load(Ordering::Acquire));
-
-        // Canceling C back to A leaves no queued target and returns to Idle.
-        swap.want_with(&a, |_, _| panic!("reverting to loaded spawns nothing"));
-        assert!(spawns[1].1.load(Ordering::Acquire));
-        assert_eq!(swap.target().0, &a);
-        tx_c.send(Err("canceled".into())).unwrap();
-        assert!(
-            swap.poll_with(|_, _| panic!("no queued load when back on loaded"))
-                .is_none()
-        );
-        assert!(matches!(swap.state, SwapState::Idle));
-    }
 }
 
 /// The Windows GPU-start marker's rules, which are platform-neutral so every

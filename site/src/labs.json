@@ -364,6 +364,18 @@
       "title": "Parakeet Ultra"
     },
     {
+      "added": "2026-12-07",
+      "group": "models",
+      "groupTitle": "Models",
+      "id": "tiny-asr",
+      "oses": [
+        "windows",
+        "linux"
+      ],
+      "summary": "Offer TinyASR, a small offline model for English, Spanish, Italian, and Portuguese, with live words while you speak",
+      "title": "TinyASR"
+    },
+    {
       "added": "2026-11-01",
       "group": "shortcuts",
       "groupTitle": "Shortcuts",

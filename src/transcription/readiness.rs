@@ -25,7 +25,7 @@ pub struct ModelReadiness {
 /// Evaluates `model`'s readiness for `language`.
 pub fn readiness(model: &ModelDefinition, language: &str) -> ModelReadiness {
     let installed = is_installed(model, language);
-    let verified = if model.runtime.is_gguf() {
+    let verified = if model.runtime.has_files() {
         is_verified(model)
     } else {
         installed
@@ -113,7 +113,7 @@ pub fn catalog_models(language: &str) -> Vec<CatalogModelInfo> {
         .filter(|model| model.available())
         .map(|model| {
             let status = readiness(&model, language);
-            let managed = !model.runtime.is_gguf();
+            let managed = !model.runtime.has_files();
             CatalogModelInfo {
                 id: model.id,
                 id_str: model.id.as_str().to_string(),

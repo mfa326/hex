@@ -65,7 +65,7 @@ impl ModelSlot {
             return None;
         };
         let selection = model.gguf_selection()?.clone();
-        let streams = model.stream_options().is_some();
+        let streams = model.stream_setup().is_some();
         let model_streams = streams_somewhere(model, &selection);
         *self = Self::Parked {
             selection: selection.clone(),
@@ -106,7 +106,7 @@ impl ModelSlot {
                 HeldState::Loaded {
                     selection,
                     backend,
-                    streams: model.stream_options().is_some(),
+                    streams: model.stream_setup().is_some(),
                     model_streams,
                 }
             }

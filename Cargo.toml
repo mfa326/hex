@@ -133,6 +133,11 @@ objc2-service-management = { version = "0.3.2", features = ["SMAppService"] }
 ratatui = "0.30.2"
 screencapturekit = { version = "=11.0.0", features = ["macos_15_0"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+# TinyASR: a small offline streaming recognizer (see `transcription/tiny_asr.rs`).
+# Vendored under `vendor/tinyasr` at the Android build's revision; GPL-3.0-or-later.
+tinyasr = { path = "vendor/tinyasr" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ctrlc = { version = "3.5.2", features = ["termination"] }
 ed25519-dalek = { version = "2.2.0", default-features = false, features = ["std"] }

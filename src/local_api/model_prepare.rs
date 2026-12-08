@@ -48,7 +48,7 @@ pub(super) fn stream_model_prepare(
     let preparer: ModelPreparer = Box::new({
         let model = model.clone();
         move |canceled, downloaded, stage| {
-            if model.runtime.is_gguf() {
+            if model.runtime.has_files() {
                 crate::transcription::models::download_with_stage_progress(
                     &model,
                     &canceled,

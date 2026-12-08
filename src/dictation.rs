@@ -1398,7 +1398,9 @@ impl DictationCapture {
         // only when it would have shown live words, why there is none.
         if recording.stream.is_none()
             && !recording.stream_refusal_logged
-            && (crate::labs::live_text() || crate::dictation::live_text::demanded())
+            && (crate::labs::live_text()
+                || crate::labs::tiny_asr()
+                || crate::dictation::live_text::demanded())
         {
             recording.stream_refusal_logged = true;
             tracing::info!(
@@ -1412,7 +1414,9 @@ impl DictationCapture {
             recording.pause_chunks = engine.begin_pause_chunks().map(Box::new);
         }
         recording.show_live_text = recording.stream.is_some()
-            && (crate::labs::live_text() || crate::dictation::live_text::board_demanded());
+            && (crate::labs::live_text()
+                || crate::labs::tiny_asr()
+                || crate::dictation::live_text::board_demanded());
         recording.feed_stream();
     }
 
