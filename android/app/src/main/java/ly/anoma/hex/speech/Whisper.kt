@@ -20,6 +20,10 @@ internal interface Recognizer {
     /** Loads the model [options] dictate with ahead of a dictation, while it records (on the transcription thread).
      * Returns whether it read a model, false when the one it needs was already loaded. */
     fun prepare(options: SpeechOptions): Boolean = false
+    /** Feeds the listening preview on the transcription worker, or returns null if its stream is unavailable.
+     * The final decode still uses the complete recording. */
+    fun preview(job: Long, pcm: ShortArray, first: Boolean): DictationPreview? = null
+    fun closePreview(job: Long) {}
     /** [job] names this decode, so [abort] can stop it. */
     fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long = 0): Heard
     /** Stops [job]'s decode, from any thread, if it is running: the person discarded it. */
@@ -36,6 +40,8 @@ internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
 
 internal class LocalSpeech(private val app: Context) : Recognizer {
     override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, engineFor(options))
+    override fun preview(job: Long, pcm: ShortArray, first: Boolean) = SpeechModel.preview(job, pcm, first)
+    override fun closePreview(job: Long) = SpeechModel.closePreview(job)
     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
         return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
@@ -43,7 +49,9 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
     }
     override fun abort(job: Long) = SpeechModel.abort(job)
     override fun spent(job: Long) = SpeechModel.spent(job)
-    override fun timed(times: DictationTimes, options: SpeechOptions) = ModelChoiceStore(app).dictated(times, options)
+    override fun timed(times: DictationTimes, options: SpeechOptions) {
+        if (!BuildConfig.TINY_ASR_PORTUGUESE) ModelChoiceStore(app).dictated(times, options)
+    }
 
     private fun lowMemoryNoteDue(): Boolean {
         val prefs = app.getSharedPreferences("speech", Context.MODE_PRIVATE)
@@ -63,6 +71,9 @@ internal object SpeechModel {
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "Hex speech model").apply { isDaemon = true } }
     private var pending: ScheduledFuture<*>? = null
     private var handle = 0L
+    private var tinyAsr = 0L
+    private var preview: TinyAsr.Preview? = null
+    private var previewJob = 0L
     /** The loaded model: the downloaded file's path, "" for the bundled one, null for none. */
     private var loaded: String? = null
     /** Faster English dictation's session, while it is the model loaded. */
@@ -113,7 +124,8 @@ internal object SpeechModel {
 
     @Synchronized fun prepare(app: Context, engine: Engine): Boolean {
         val before = opened
-        if (engine == Engine.Standard || openEnglish(app) != null) { load(app); ensurePool() }
+        if (BuildConfig.TINY_ASR_PORTUGUESE) openTinyAsr(app)
+        else if (engine == Engine.Standard || openEnglish(app) != null) { load(app); ensurePool() }
         keep()
         return opened != before
     }
@@ -138,6 +150,7 @@ internal object SpeechModel {
     @Volatile private var abandoned = 0L
 
     @Synchronized fun decode(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Decoded {
+        if (BuildConfig.TINY_ASR_PORTUGUESE) return decodeTinyAsr(app, pcm, count, job)
         val before = opened
         decodeAt = 0L; decodeCpu = -1L; whisperRan = false
         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
@@ -152,6 +165,46 @@ internal object SpeechModel {
             opened != before, decoded.ran, threads, choice)
         keep()
         return decoded.copy(choice = choice)
+    }
+
+    private fun openTinyAsr(app: Context) {
+        if (tinyAsr != 0L) return
+        tinyAsr = TinyAsr.load(app.assets)
+        if (tinyAsr != 0L) opened++
+    }
+
+    @Synchronized fun preview(job: Long, pcm: ShortArray, first: Boolean): DictationPreview? {
+        if (tinyAsr == 0L) return null
+        if (first && preview == null) {
+            val session = TinyAsr.openSession(tinyAsr)
+            if (session != 0L) {
+                preview = TinyAsr.Preview(session)
+                previewJob = job
+            }
+        }
+        return if (previewJob == job) preview?.feed(pcm) else null
+    }
+
+    @Synchronized fun closePreview(job: Long) {
+        if (previewJob != job) return
+        preview?.close()
+        preview = null
+        previewJob = 0L
+    }
+
+    private fun decodeTinyAsr(app: Context, pcm: ShortArray, count: Int, job: Long): Decoded {
+        val before = opened
+        openTinyAsr(app)
+        val start = System.nanoTime()
+        val cpu = cpuMs()
+        try {
+            val text = if (tinyAsr == 0L) null else TinyAsr.decode(tinyAsr, pcm, count) { abandoned == job }
+            val processor = cpuMs().let { if (it < 0 || cpu < 0) -1L else it - cpu }
+            spent = Spent(job, start, System.nanoTime(), processor, null, opened != before, threads = 1)
+            return Decoded(text)
+        } finally {
+            keep()
+        }
     }
 
     /** What Labs › Automatic listens for the language chose this decode, read from hexspeech.cpp: null with the lab off
@@ -253,12 +306,27 @@ internal object SpeechModel {
 
     /** Ends [job]'s decode at whisper.cpp's next check (after an encoder pass or a token). Not under the lock,
      * which that decode holds. */
-    fun abort(job: Long) { abandoned = job; Whisper.abort(job); if (englishUsed) Parakeet.abort(job) }
+    fun abort(job: Long) {
+        abandoned = job
+        if (BuildConfig.TINY_ASR_PORTUGUESE) return
+        Whisper.abort(job)
+        if (englishUsed) Parakeet.abort(job)
+    }
 
     /** Frees the model off the caller's thread (it may wait for a dictation in progress). */
     fun releaseSoon() { timer.execute(::release) }
 
-    @Synchronized private fun release() { pending?.cancel(false); pending = null; unload(); freeEnglish() }
+    @Synchronized private fun release() {
+        pending?.cancel(false)
+        pending = null
+        if (tinyAsr != 0L) {
+            closePreview(previewJob)
+            TinyAsr.free(tinyAsr)
+            tinyAsr = 0L
+        }
+        unload()
+        freeEnglish()
+    }
 
     /** Returns whether the downloaded model is the one loaded. */
     private fun load(app: Context): Boolean {

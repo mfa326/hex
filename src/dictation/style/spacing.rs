@@ -284,7 +284,8 @@ pub(super) fn lowercasing_sentence_starts(text: &str) -> String {
                 end += 1;
             }
             let word: String = chars[index..end].iter().collect();
-            if !keeps_capital(&word) && !is_address(&chars, index) {
+            let reais = word == "R" && chars.get(end) == Some(&'$');
+            if !reais && !keeps_capital(&word) && !is_address(&chars, index) {
                 let lowered = if word == "OK" {
                     "ok".to_owned()
                 } else {

@@ -1,8 +1,7 @@
 //! Labs › Spoken formatting: whole spoken phrases ("new line", "line
 //! break", "new paragraph", "open quote", "close quote", and "quote" …
 //! "unquote" around words, #1167) become line breaks
-//! and quotation marks, in English and Spanish ("nuevo párrafo", "nueva
-//! línea", "abre comillas", …). Matching ignores case and Spanish accents
+//! and quotation marks, in English, Spanish and Portuguese. Matching ignores case and accents
 //! and needs word boundaries, so "newline" or "new liner" stay as they are.
 //! The commas, periods, and spaces a model puts around a command go with it.
 
@@ -28,6 +27,16 @@ const COMMANDS: &[(&[&str], Command)] = &[
     (&["cierra", "comillas"], Command::CloseQuote),
 ];
 
+const PORTUGUESE: &[(&[&str], Command)] = &[
+    (&["novo", "paragrafo"], Command::Break("\n\n")),
+    (&["nova", "linha"], Command::Break("\n")),
+    (&["quebra", "de", "linha"], Command::Break("\n")),
+    (&["abre", "aspas"], Command::OpenQuote),
+    (&["abrir", "aspas"], Command::OpenQuote),
+    (&["fecha", "aspas"], Command::CloseQuote),
+    (&["fechar", "aspas"], Command::CloseQuote),
+];
+
 /// `c` lowercased with Spanish accents dropped, as the phrase lists are
 /// written: "Párrafo" reads as "parrafo".
 pub(super) fn fold(c: char) -> char {
@@ -46,17 +55,27 @@ pub(super) fn fold(c: char) -> char {
     }
 }
 
+pub(super) fn fold_portuguese(c: char) -> char {
+    match fold(c) {
+        'à' | 'â' | 'ã' => 'a',
+        'ç' => 'c',
+        'ê' => 'e',
+        'ô' | 'õ' => 'o',
+        other => other,
+    }
+}
+
 /// `transcript` with its spoken formatting phrases applied.
-pub fn apply(transcript: &str) -> String {
-    apply_commands(transcript, true)
+pub fn apply(transcript: &str, portuguese: bool) -> String {
+    apply_commands(transcript, true, portuguese)
 }
 
 /// Only an explicit, nonempty quote/end-quote pair; other commands stay literal.
 pub fn apply_paired_quotes(transcript: &str) -> String {
-    apply_commands(transcript, false)
+    apply_commands(transcript, false, false)
 }
 
-fn apply_commands(transcript: &str, all_commands: bool) -> String {
+fn apply_commands(transcript: &str, all_commands: bool, portuguese: bool) -> String {
     let chars: Vec<char> = transcript.chars().collect();
     let mut out = String::with_capacity(transcript.len());
     let mut index = 0;
@@ -84,7 +103,7 @@ fn apply_commands(transcript: &str, all_commands: bool) -> String {
         }
         if all_commands
             && word_start
-            && let Some((command, end)) = command_at(&chars, index)
+            && let Some((command, end)) = command_at(&chars, index, portuguese)
         {
             index = emit(&mut out, command, &chars, end);
             continue;
@@ -105,32 +124,37 @@ fn apply_commands(transcript: &str, all_commands: bool) -> String {
 }
 
 /// The command whose words start at `start`, and where they end.
-fn command_at(chars: &[char], start: usize) -> Option<(Command, usize)> {
-    COMMANDS.iter().find_map(|(words, command)| {
-        let mut position = start;
-        for (number, word) in words.iter().enumerate() {
-            if number > 0 {
-                let spaces = chars[position..]
-                    .iter()
-                    .take_while(|c| c.is_whitespace())
-                    .count();
-                if spaces == 0 {
-                    return None;
+fn command_at(chars: &[char], start: usize, portuguese: bool) -> Option<(Command, usize)> {
+    let localized = if portuguese { PORTUGUESE } else { &[] };
+    let normalize = if portuguese { fold_portuguese } else { fold };
+    localized
+        .iter()
+        .chain(COMMANDS)
+        .find_map(|(words, command)| {
+            let mut position = start;
+            for (number, word) in words.iter().enumerate() {
+                if number > 0 {
+                    let spaces = chars[position..]
+                        .iter()
+                        .take_while(|c| c.is_whitespace())
+                        .count();
+                    if spaces == 0 {
+                        return None;
+                    }
+                    position += spaces;
                 }
-                position += spaces;
-            }
-            for expected in word.chars() {
-                match chars.get(position) {
-                    Some(&c) if fold(c) == expected => position += 1,
-                    _ => return None,
+                for expected in word.chars() {
+                    match chars.get(position) {
+                        Some(&c) if normalize(c) == expected => position += 1,
+                        _ => return None,
+                    }
                 }
             }
-        }
-        let word_end = chars
-            .get(position)
-            .is_none_or(|next| !next.is_alphanumeric());
-        word_end.then_some((*command, position))
-    })
+            let word_end = chars
+                .get(position)
+                .is_none_or(|next| !next.is_alphanumeric());
+            word_end.then_some((*command, position))
+        })
 }
 
 /// Where the whole word `word` starting at `start` ends, if it is there.
@@ -264,7 +288,18 @@ fn emit(out: &mut String, command: Command, chars: &[char], end: usize) -> usize
 
 #[cfg(test)]
 mod tests {
-    use super::{apply, apply_paired_quotes};
+    use super::apply_paired_quotes;
+
+    fn apply(text: &str) -> String {
+        super::apply(text, false)
+    }
+
+    #[test]
+    fn portuguese_breaks_and_quotes_work_with_or_without_accents() {
+        let spoken = "Primeiro. Novo Paragrafo. Abre aspas Texto fecha aspas";
+        assert_eq!(super::apply(spoken, true), "Primeiro.\n\n\"Texto\"");
+        assert_eq!(apply(spoken), spoken);
+    }
 
     #[test]
     fn breaks_replace_their_phrases_and_the_punctuation_around_them() {

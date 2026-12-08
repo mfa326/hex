@@ -2,12 +2,13 @@
 //! become the characters, joined to their neighbours as written text joins
 //! them: "hashtag release" is "#release", "my underscore variable" is
 //! "my_variable", and "done comma thanks" is "done, thanks". Spanish words
-//! ("arroba", "guion bajo", "punto y coma", …) work too. Matching ignores
-//! case and Spanish accents and needs word boundaries, so "commas" or
+//! ("arroba", "guion bajo", "punto y coma", …) work too. Portuguese dictation
+//! also has its own commands and formats amounts in reais. Matching ignores
+//! case and accents and needs word boundaries, so "commas" or
 //! "hashtags" stay as they are. The commas, periods, and spaces a model puts around a
 //! spoken symbol go with it.
 
-use super::spoken_formatting::fold;
+use super::spoken_formatting::{fold, fold_portuguese};
 
 /// Which neighbour a symbol attaches to.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -38,28 +39,83 @@ const SYMBOLS: &[(&[&str], char, Join)] = &[
     (&["dos", "puntos"], ':', Join::Previous),
 ];
 
+const PORTUGUESE: &[(&[&str], char, Join)] = &[
+    (&["ponto", "e", "virgula"], ';', Join::Previous),
+    (&["ponto", "de", "interrogacao"], '?', Join::Previous),
+    (&["ponto", "de", "exclamacao"], '!', Join::Previous),
+    (&["ponto", "final"], '.', Join::Previous),
+    (&["virgula"], ',', Join::Previous),
+    (&["dois", "pontos"], ':', Join::Previous),
+    (&["reticencias"], '…', Join::Previous),
+    (&["hifen"], '-', Join::Both),
+    (&["barra", "inclinada"], '/', Join::Both),
+    (&["barra"], '/', Join::Both),
+    (&["traco", "baixo"], '_', Join::Both),
+];
+
 /// `transcript` with its spoken symbols applied.
-pub fn apply(transcript: &str) -> String {
+pub fn apply(transcript: &str, portuguese: bool) -> String {
+    let amounts;
+    let transcript = if portuguese {
+        amounts = super::spoken_reais::apply(transcript);
+        amounts.as_str()
+    } else {
+        transcript
+    };
     let chars: Vec<char> = transcript.chars().collect();
     let mut out = String::with_capacity(transcript.len());
     // Where the last symbol written ends, so trimming never removes it.
     let mut floor = 0;
     let mut index = 0;
+    let mut capitalize_next = false;
     while index < chars.len() {
         let word_start = index == 0 || !chars[index - 1].is_alphanumeric();
-        if word_start && let Some((symbol, join, end)) = symbol_at(&chars, index) {
-            index = emit(&mut out, &mut floor, symbol, join, &chars, end);
-            continue;
+        if word_start {
+            if portuguese
+                && let Some((symbol, join, end)) =
+                    symbol_at(PORTUGUESE, &chars, index, fold_portuguese)
+            {
+                if portuguese_command(&chars[..index], &chars[end..], symbol, join) {
+                    trim_end_with(&mut out, floor, model_punctuation);
+                    let end = chars[end..]
+                        .iter()
+                        .take_while(|&&c| is_space(c) || model_punctuation(c))
+                        .count()
+                        + end;
+                    index = emit(&mut out, &mut floor, symbol, join, &chars, end);
+                    capitalize_next |= matches!(symbol, '.' | '?' | '!');
+                } else {
+                    out.extend(&chars[index..end]);
+                    index = end;
+                    capitalize_next = false;
+                }
+                continue;
+            }
+            if let Some((symbol, join, end)) = symbol_at(SYMBOLS, &chars, index, fold) {
+                index = emit(&mut out, &mut floor, symbol, join, &chars, end);
+                continue;
+            }
         }
-        out.push(chars[index]);
+        let c = chars[index];
+        if capitalize_next && c.is_alphanumeric() {
+            out.extend(c.to_uppercase());
+            capitalize_next = false;
+        } else {
+            out.push(c);
+        }
         index += 1;
     }
     out
 }
 
 /// The symbol whose words start at `start`, and where they end.
-fn symbol_at(chars: &[char], start: usize) -> Option<(char, Join, usize)> {
-    SYMBOLS.iter().find_map(|(words, symbol, join)| {
+fn symbol_at(
+    table: &[(&[&str], char, Join)],
+    chars: &[char],
+    start: usize,
+    normalize: fn(char) -> char,
+) -> Option<(char, Join, usize)> {
+    table.iter().find_map(|(words, symbol, join)| {
         let mut position = start;
         for (number, word) in words.iter().enumerate() {
             if number > 0 {
@@ -74,7 +130,7 @@ fn symbol_at(chars: &[char], start: usize) -> Option<(char, Join, usize)> {
             }
             for expected in word.chars() {
                 match chars.get(position) {
-                    Some(&c) if fold(c) == expected => position += 1,
+                    Some(&c) if normalize(c) == expected => position += 1,
                     _ => return None,
                 }
             }
@@ -86,15 +142,113 @@ fn symbol_at(chars: &[char], start: usize) -> Option<(char, Join, usize)> {
     })
 }
 
+fn portuguese_command(before: &[char], after: &[char], symbol: char, join: Join) -> bool {
+    let before_end = before
+        .iter()
+        .rposition(|&c| !is_space(c) && !model_punctuation(c))
+        .map_or(0, |index| index + 1);
+    let before = &before[..before_end];
+    let before_start = before
+        .iter()
+        .rposition(|c| !c.is_alphanumeric())
+        .map_or(0, |index| index + 1);
+    let previous: String = before[before_start..]
+        .iter()
+        .copied()
+        .map(fold_portuguese)
+        .collect();
+    let next: String = after
+        .iter()
+        .copied()
+        .skip_while(|&c| is_space(c))
+        .take_while(|c| c.is_alphanumeric())
+        .map(fold_portuguese)
+        .collect();
+    if previous.is_empty()
+        || matches!(
+            previous.as_str(),
+            "o" | "a"
+                | "os"
+                | "as"
+                | "um"
+                | "uma"
+                | "do"
+                | "da"
+                | "de"
+                | "dos"
+                | "das"
+                | "ao"
+                | "aos"
+                | "no"
+                | "na"
+                | "nos"
+                | "nas"
+                | "com"
+                | "sem"
+                | "em"
+                | "por"
+                | "para"
+                | "essa"
+                | "esta"
+                | "esse"
+                | "este"
+        )
+        || matches!(
+            next.as_str(),
+            "do" | "da"
+                | "de"
+                | "dos"
+                | "das"
+                | "importante"
+                | "importantes"
+                | "principal"
+                | "principais"
+        )
+    {
+        return false;
+    }
+    if join == Join::Both && next.is_empty() {
+        return false;
+    }
+    let digit = |word: &str| {
+        !word.is_empty()
+            && (word.bytes().all(|byte| byte.is_ascii_digit())
+                || matches!(
+                    word,
+                    "zero"
+                        | "um"
+                        | "uma"
+                        | "dois"
+                        | "duas"
+                        | "tres"
+                        | "quatro"
+                        | "cinco"
+                        | "seis"
+                        | "sete"
+                        | "oito"
+                        | "nove"
+                ))
+    };
+    symbol != ',' || !(digit(&previous) && digit(&next))
+}
+
 fn is_space(c: char) -> bool {
     c.is_whitespace() && c != '\n'
 }
 
+fn model_punctuation(c: char) -> bool {
+    matches!(c, ',' | '.' | ';' | ':' | '?' | '!' | '…')
+}
+
 /// Removes trailing spaces and model commas, never below `floor`.
 fn trim_end(out: &mut String, floor: usize) {
+    trim_end_with(out, floor, |c| c == ',');
+}
+
+fn trim_end_with(out: &mut String, floor: usize, trim_mark: impl Fn(char) -> bool) {
     while out.len() > floor
         && let Some(last) = out.chars().next_back()
-        && (is_space(last) || last == ',')
+        && (is_space(last) || trim_mark(last))
     {
         out.pop();
     }
@@ -140,7 +294,9 @@ fn emit(
 
 #[cfg(test)]
 mod tests {
-    use super::apply;
+    fn apply(text: &str) -> String {
+        super::apply(text, false)
+    }
 
     #[test]
     fn symbols_join_their_neighbours() {
@@ -171,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn portuguese_commands_handle_model_punctuation_and_literal_names() {
+        for text in [
+            "Faltou uma vírgula.",
+            "Chegamos ao ponto final da viagem.",
+            "Tenho dois pontos importantes.",
+            "dois vírgula cinco",
+        ] {
+            assert_eq!(super::apply(text, true), text);
+        }
+        assert_eq!(
+            super::apply("Chego amanhã. PONTO DE INTERROGACAO? até logo", true),
+            "Chego amanhã? Até logo"
+        );
+        assert_eq!(super::apply("Enfim… reticências…", true), "Enfim…");
+    }
+
+    #[test]
     fn other_words_are_left_alone() {
         for text in [
             "comas",
@@ -181,6 +354,7 @@ mod tests {
             "hashtags everywhere",
             "a hash browns sign",
             "the colonel",
+            "Côlon irritável",
             "Plain text, nothing to do.",
             "",
         ] {

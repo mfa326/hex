@@ -1223,9 +1223,10 @@ fn prepare_transcript(
     if source != Source::Dictation {
         return transcript.to_owned();
     }
+    let portuguese = super::spoken_reais::is_portuguese(language);
     let formatted;
     let transcript = if labs.spoken_formatting {
-        formatted = crate::dictation::spoken_formatting::apply(transcript);
+        formatted = crate::dictation::spoken_formatting::apply(transcript, portuguese);
         formatted.as_str()
     } else if labs.clean_up_what_i_say
         && crate::dictation::cleanup::applies_to(language)
@@ -1238,7 +1239,7 @@ fn prepare_transcript(
     };
     let symbolized;
     let transcript = if labs.spoken_symbols {
-        symbolized = crate::dictation::spoken_symbols::apply(transcript);
+        symbolized = crate::dictation::spoken_symbols::apply(transcript, portuguese);
         symbolized.as_str()
     } else {
         transcript
@@ -2041,6 +2042,26 @@ mod tests {
         assert_eq!(
             prepare_transcript(speech, "en", Source::Dictation, DictationLabs::default()),
             speech
+        );
+    }
+
+    #[test]
+    fn portuguese_dictation_uses_the_spoken_labs() {
+        let labs = DictationLabs {
+            spoken_formatting: true,
+            spoken_symbols: true,
+            ..DictationLabs::default()
+        };
+        let raw = "Chego amanhã vírgula tudo bem ponto de interrogação nova linha Custa quinze reais e quarenta centavos";
+        assert_eq!(
+            prepare_transcript(raw, "pt-BR", Source::Dictation, labs),
+            "Chego amanhã, tudo bem?\nCusta R$ 15,40"
+        );
+        assert_eq!(prepare_transcript(raw, "en", Source::Dictation, labs), raw);
+        assert_eq!(prepare_transcript(raw, "pt", Source::TypedText, labs), raw);
+        assert_eq!(
+            prepare_transcript(raw, "pt", Source::Dictation, DictationLabs::default()),
+            raw
         );
     }
 

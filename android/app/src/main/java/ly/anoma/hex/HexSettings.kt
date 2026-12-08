@@ -67,9 +67,9 @@ private enum class Page(val title: Int) {
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
-    HoldDelays(R.string.hold_delay), Sounds(R.string.dictation_sound);
+    HoldDelays(R.string.hold_delay), Sounds(R.string.dictation_sound), Preview(R.string.live_preview);
     val parent get() = when (this) {
-        Diagnostics, KeyColors, HoldDelays, Sounds -> Labs
+        Diagnostics, KeyColors, HoldDelays, Sounds, Preview -> Labs
         Language, Styles, Replacements, WordsFile -> Dictation
         Layout, Height -> Keyboard
         Policy, Licences -> Privacy
@@ -84,6 +84,12 @@ internal val Style.label get() = when (this) {
     Style.Casual -> R.string.style_casual
     Style.Notes -> R.string.style_notes
     Style.Verbatim -> R.string.style_verbatim
+}
+
+internal val LivePreview.label get() = when (this) {
+    LivePreview.Off -> R.string.live_preview_off
+    LivePreview.OneLine -> R.string.live_preview_one_line
+    LivePreview.Dedicated -> R.string.live_preview_dedicated
 }
 
 /** A Settings › Keyboard › Height step's name, as Gboard names its keyboard heights. */
@@ -143,6 +149,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     // What Automatic dictates in: one language, or with Labs › Automatic listens for the language those it chooses among.
     val automaticChoices = remember(revision, LocalConfiguration.current) { speech.automaticCandidates }
     val listenForLanguage = remember(revision) { speech.listenForLanguage }
+    val livePreview = remember(revision) { speech.livePreview }
     val selectedLanguage = remember(revision) { speech.language }
     val listening = selectedLanguage == null && automaticChoices.size > 1
     val languageList = automaticChoices.joinToString(stringResource(R.string.language_list_separator)) { it.label }
@@ -156,6 +163,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val endWithPeriod = remember(revision) { speech.endWithPeriod }
     val formatLists = remember(revision) { speech.formatLists }
     val spokenPunctuation = remember(revision) { speech.spokenPunctuation }
+    val spokenReais = remember(revision) { speech.spokenReais }
     val customVocabulary = remember(revision) { speech.customVocabulary }
     // An import or its Undo changes the terms under the editor, so it reloads them.
     val words = remember(context) { WordsStore(context) }
@@ -358,23 +366,29 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 lowercase) { speech.lowercase = it }
                             Rule(); Toggle(stringResource(R.string.dictation_format_lists), stringResource(R.string.dictation_format_lists_detail),
                                 formatLists) { speech.formatLists = it }
-                            Rule(); Toggle(stringResource(R.string.dictation_spoken_punctuation), stringResource(R.string.dictation_spoken_punctuation_detail),
+                            val punctuationExamples = if (automatic == DictationLanguage.Portuguese)
+                                R.string.dictation_spoken_punctuation_detail_pt else R.string.dictation_spoken_punctuation_detail
+                            Rule(); Toggle(stringResource(R.string.dictation_spoken_punctuation), stringResource(punctuationExamples),
                                 spokenPunctuation) { speech.spokenPunctuation = it }
                             Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
                                 endWithPeriod) { speech.endWithPeriod = it }
                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
                                 if (selectedLanguage == null) languageList else null,
-                                selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+                                selectedLanguage?.label ?: stringResource(R.string.settings_automatic),
+                                if (BuildConfig.TINY_ASR_PORTUGUESE) null else { { open(Page.Language) } })
                         }
                         Card {
                             // Whisper translates only into English, and Hex offers it only for Spanish: say which pair, and when
                             // the Dictation language means the switch does nothing.
-                            Toggle(stringResource(R.string.settings_translate), stringResource(when {
-                                !translatable -> R.string.settings_translate_needs_spanish
-                                listening -> R.string.settings_translate_heard
-                                else -> R.string.settings_translate_detail
-                            }), translate, noteLines = 3) { speech.translation = it }
-                            Rule(); Toggle(stringResource(R.string.settings_clean), stringResource(R.string.settings_clean_detail), clean) { speech.clean = it }
+                            if (!BuildConfig.TINY_ASR_PORTUGUESE) {
+                                Toggle(stringResource(R.string.settings_translate), stringResource(when {
+                                    !translatable -> R.string.settings_translate_needs_spanish
+                                    listening -> R.string.settings_translate_heard
+                                    else -> R.string.settings_translate_detail
+                                }), translate, noteLines = 3) { speech.translation = it }
+                                Rule()
+                            }
+                            Toggle(stringResource(R.string.settings_clean), stringResource(R.string.settings_clean_detail), clean) { speech.clean = it }
                             Rule(); Toggle(stringResource(R.string.dictation_vocabulary), stringResource(R.string.dictation_vocabulary_detail),
                                 customVocabulary) { speech.customVocabulary = it }
                             if (customVocabulary) {
@@ -471,55 +485,62 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label(stringResource(R.string.labs_dictation), muted = true, size = 14,
                                 mod = Modifier.padding(start = 16.dp))
                             Card {
-                                val size = ModelStore.english.megabytes
-                                                // Its line says what the download is and what stays as it was, and is never cut off, however
-                                // large the font.
-                                Toggle(stringResource(R.string.fast_english), stringResource(R.string.fast_english_detail, size),
-                                    fastEnglish, noteLines = Int.MAX_VALUE) {
-                                    speech.fastEnglish = it
-                                    // Off is the person's choice: Labs › Pick the English model for this phone never turns it
-                                    // on again.
-                                    speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(it, speech.fastEnglishOffByHand)
-                                    // Off stops a download under way and drops its partial file; a finished one stays
-                                    // until Delete download.
-                                    if (!it && english != ModelStore.State.Ready) ModelStore.english.delete(context)
-                                }
-                                if (fastEnglish) {
+                                if (BuildConfig.TINY_ASR_PORTUGUESE) {
+                                    Entry(stringResource(R.string.live_preview), value = stringResource(livePreview.label),
+                                        action = { open(Page.Preview) })
                                     Rule()
-                                    // The download starts on this tap, with its size on the row, or by itself when Labs › Pick the
-                                    // English model for this phone chose it. Like the first model's, it waits for Wi-Fi on a
-                                    // network that charges for data, unless the person taps Use mobile data.
-                                    when (english) {
-                                        ModelStore.State.Available -> Entry(stringResource(R.string.fast_english_download, size), value = "",
-                                            action = { ModelStore.english.download(context) })
-                                        ModelStore.State.WaitingForWifi -> Entry(stringResource(R.string.fast_english_waiting_wifi, size),
-                                            value = stringResource(R.string.model_use_mobile_data), action = { ModelStore.english.useMobileData(context) }, titleLines = 2)
-                                        is ModelStore.State.Loading -> Entry(stringResource(R.string.fast_english_loading, size, english.percent))
-                                        is ModelStore.State.Retry -> Entry(stringResource(fastEnglishProblem(english.problem)),
-                                            value = stringResource(R.string.model_try_again), action = { ModelStore.english.download(context) })
-                                        ModelStore.State.Ready -> Entry(stringResource(R.string.fast_english_ready, size),
-                                            value = stringResource(R.string.fast_english_delete),
-                                            action = {
-                                                ModelStore.english.delete(context); speech.fastEnglish = false
-                                                speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(false, speech.fastEnglishOffByHand)
-                                            })
+                                }
+                                if (!BuildConfig.TINY_ASR_PORTUGUESE) {
+                                    val size = ModelStore.english.megabytes
+                                    // Its line says what the download is and what stays as it was, and is never cut off, however
+                                    // large the font.
+                                    Toggle(stringResource(R.string.fast_english), stringResource(R.string.fast_english_detail, size),
+                                        fastEnglish, noteLines = Int.MAX_VALUE) {
+                                        speech.fastEnglish = it
+                                        // Off is the person's choice: Labs › Pick the English model for this phone never turns it
+                                        // on again.
+                                        speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(it, speech.fastEnglishOffByHand)
+                                        // Off stops a download under way and drops its partial file; a finished one stays
+                                        // until Delete download.
+                                        if (!it && english != ModelStore.State.Ready) ModelStore.english.delete(context)
                                     }
+                                    if (fastEnglish) {
+                                        Rule()
+                                        // The download starts on this tap, with its size on the row, or by itself when Labs › Pick the
+                                        // English model for this phone chose it. Like the first model's, it waits for Wi-Fi on a
+                                        // network that charges for data, unless the person taps Use mobile data.
+                                        when (english) {
+                                            ModelStore.State.Available -> Entry(stringResource(R.string.fast_english_download, size), value = "",
+                                                action = { ModelStore.english.download(context) })
+                                            ModelStore.State.WaitingForWifi -> Entry(stringResource(R.string.fast_english_waiting_wifi, size),
+                                                value = stringResource(R.string.model_use_mobile_data), action = { ModelStore.english.useMobileData(context) }, titleLines = 2)
+                                            is ModelStore.State.Loading -> Entry(stringResource(R.string.fast_english_loading, size, english.percent))
+                                            is ModelStore.State.Retry -> Entry(stringResource(fastEnglishProblem(english.problem)),
+                                                value = stringResource(R.string.model_try_again), action = { ModelStore.english.download(context) })
+                                            ModelStore.State.Ready -> Entry(stringResource(R.string.fast_english_ready, size),
+                                                value = stringResource(R.string.fast_english_delete),
+                                                action = {
+                                                    ModelStore.english.delete(context); speech.fastEnglish = false
+                                                    speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(false, speech.fastEnglishOffByHand)
+                                                })
+                                        }
+                                    }
+                                    Rule()
+                                    // Labs › Pick the English model for this phone: off, nothing is measured or kept, and turning it
+                                    // off deletes its numbers. A setting or download it already made stays, as an ordinary one.
+                                    // On is a new request: an earlier by-hand off of faster English dictation no longer holds it.
+                                    Toggle(stringResource(R.string.pick_model), stringResource(R.string.pick_model_detail, size),
+                                        pickModel, noteLines = Int.MAX_VALUE) {
+                                        speech.fastEnglishOffByHand = ModelChoice.offByHandWhenLabTurned(it, speech.fastEnglishOffByHand)
+                                        speech.pickModel = it
+                                        if (!it) ModelChoiceStore(context).clear()
+                                    }
+                                    Rule()
+                                    // Labs › Automatic listens for the language: off, Automatic dictates in one language, as before.
+                                    Toggle(stringResource(R.string.listen_for_language), stringResource(R.string.listen_for_language_detail),
+                                        listenForLanguage, noteLines = Int.MAX_VALUE) { speech.listenForLanguage = it }
+                                    Rule()
                                 }
-                                Rule()
-                                // Labs › Pick the English model for this phone: off, nothing is measured or kept, and turning it
-                                // off deletes its numbers. A setting or download it already made stays, as an ordinary one.
-                                // On is a new request: an earlier by-hand off of faster English dictation no longer holds it.
-                                Toggle(stringResource(R.string.pick_model), stringResource(R.string.pick_model_detail, size),
-                                    pickModel, noteLines = Int.MAX_VALUE) {
-                                    speech.fastEnglishOffByHand = ModelChoice.offByHandWhenLabTurned(it, speech.fastEnglishOffByHand)
-                                    speech.pickModel = it
-                                    if (!it) ModelChoiceStore(context).clear()
-                                }
-                                Rule()
-                                // Labs › Automatic listens for the language: off, Automatic dictates in one language, as before.
-                                Toggle(stringResource(R.string.listen_for_language), stringResource(R.string.listen_for_language_detail),
-                                    listenForLanguage, noteLines = Int.MAX_VALUE) { speech.listenForLanguage = it }
-                                Rule()
                                 // Labs › Learn from my fixes: off, the keyboard tracks nothing, applies nothing and
                                 // offers no hints; on, the learned word pairs are listed with a switch each.
                                 Toggle(stringResource(R.string.learn_fixes), stringResource(R.string.learn_fixes_detail),
@@ -571,6 +592,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label(stringResource(R.string.labs_output), muted = true, size = 14,
                                 mod = Modifier.padding(start = 16.dp))
                             Card {
+                                if (automatic == DictationLanguage.Portuguese || listening && DictationLanguage.Portuguese in automaticChoices) {
+                                    Toggle(stringResource(R.string.spoken_reais), stringResource(R.string.spoken_reais_detail),
+                                        spokenReais, noteLines = Int.MAX_VALUE) { speech.spokenReais = it }
+                                    Rule()
+                                }
                                 Toggle(stringResource(R.string.signature), stringResource(R.string.signature_detail),
                                     signature) { speech.signature = it }
                                 if (signature) {
@@ -782,6 +808,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }
                     }
                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
+                    Page.Preview -> Card {
+                        LivePreview.entries.forEachIndexed { i, mode ->
+                            if (i != 0) Rule()
+                            Entry(stringResource(mode.label), value = if (mode == livePreview) "✓" else "",
+                                action = { speech.livePreview = mode; open(Page.Labs) })
+                        }
+                    }
                     Page.Styles -> Card {
                         Style.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()

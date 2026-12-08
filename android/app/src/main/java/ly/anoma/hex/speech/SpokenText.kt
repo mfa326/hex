@@ -18,7 +18,8 @@ internal object SpokenText {
         val spelled = VocabularySpelling.apply(options.vocabulary, fixed)
         if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options)
         val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(spelled.trim(), language), language)
-        val cleaned = if (options.clean) SpokenCleanup.clean(spoken, language) else spoken
+        val amounts = if (options.spokenReais && language == "pt") SpokenReais.apply(spoken) else spoken
+        val cleaned = if (options.clean) SpokenCleanup.clean(amounts, language) else amounts
         val styled = style(cleaned, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation)
         // French spacing goes last, since every style takes the spaces before marks out; Verbatim keeps the model's.
         return FrenchSpacing.apply(finished(styled, options), language)
@@ -244,7 +245,8 @@ internal object SpokenText {
                 while (end < chars.size && (chars[end].isLetter() || chars[end] == '\'' || chars[end] == '’')) end++
                 val word = String(chars, i, end - i)
                 // Lowering never changes the length of the first letter or of "OK".
-                if (!keepsCapital(word) && !isAddress(chars, i)) chars[i] = chars[i].lowercaseChar()
+                val reais = word == "R" && chars.getOrNull(end) == '$'
+                if (!reais && !keepsCapital(word) && !isAddress(chars, i)) chars[i] = chars[i].lowercaseChar()
                 if (word == "OK") chars[i + 1] = 'k'
                 atStart = false
                 i = end

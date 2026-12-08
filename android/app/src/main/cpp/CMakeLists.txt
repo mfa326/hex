@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 project(hexspeech LANGUAGES C CXX)
 
+if(HEX_TINY_ASR_REVISION)
+    include(tinyasr.cmake)
+    return()
+endif()
+
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Link Whisper and ggml into the JNI library" FORCE)
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "")

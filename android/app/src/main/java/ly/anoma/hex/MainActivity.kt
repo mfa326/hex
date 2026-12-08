@@ -115,13 +115,16 @@ class MainActivity : ComponentActivity() {
         for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS))
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(name), false, changed)
         refresh()
-        ModelStore.small.refresh(this)
-        ModelStore.english.refresh(this)
+        if (!BuildConfig.TINY_ASR_PORTUGUESE) {
+            ModelStore.small.refresh(this)
+            ModelStore.english.refresh(this)
+        }
         setContent {
             HexTheme {
                 BackHandler(page == 2) { go(1) }
                 BackHandler(page == 1 && setup.ready) { go(3) }
-                val model = ModelStore.small.state.collectAsState().value
+                val model = if (BuildConfig.TINY_ASR_PORTUGUESE) ModelStore.State.Ready
+                    else ModelStore.small.state.collectAsState().value
                 if (page == 3) HexSettings(setup, speech, typing, model, ::modelRowAction,
                     phase, transcript, notice, ::dictate, { capture.cancel(sound = true) }, { transcript = "" }, { go(it) },
                     { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
@@ -144,9 +147,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     /** The speech model's download, from setup's first tap: it waits for Wi-Fi on mobile data (ModelStore). */
-    private fun downloadModel() = ModelStore.small.download(this)
+    private fun downloadModel() {
+        if (!BuildConfig.TINY_ASR_PORTUGUESE) ModelStore.small.download(this)
+    }
     /** The speech model row's action: Download or Try again, or, while it waits for Wi-Fi, the download on mobile data. */
     private fun modelRowAction() {
+        if (BuildConfig.TINY_ASR_PORTUGUESE) return
         if (ModelStore.small.state.value == ModelStore.State.WaitingForWifi) ModelStore.small.useMobileData(this)
         else ModelStore.small.download(this)
     }
@@ -174,7 +180,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume(); refresh(); Updates.appOpened(this)
         // Labs › Pick the English model for this phone acts here, on a Hex screen, never from the keyboard.
-        ModelChoiceStore(this).opened()
+        if (!BuildConfig.TINY_ASR_PORTUGUESE) ModelChoiceStore(this).opened()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -382,7 +388,7 @@ private fun SetupRow(title: String, note: String, ready: Boolean) {
 
 /** The speech model's state in a few words, the same in setup and in Dictation. */
 @Composable internal fun modelStatus(state: ModelStore.State) = when (state) {
-    ModelStore.State.Ready -> stringResource(R.string.model_ready)
+    ModelStore.State.Ready -> stringResource(if (BuildConfig.TINY_ASR_PORTUGUESE) R.string.model_tinyasr_ready else R.string.model_ready)
     ModelStore.State.Available -> stringResource(R.string.model_available)
     is ModelStore.State.Retry -> stringResource(when (state.problem) {
         ModelStore.Problem.Connection -> R.string.model_no_connection

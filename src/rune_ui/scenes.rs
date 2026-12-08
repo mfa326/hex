@@ -1012,6 +1012,19 @@ pub(super) const SCENES: &[Scene] = &[
         ui.settings.paste_with_shift = true;
         ui.labs_open = true;
     }),
+    ("windows-labs-portuguese", |ui| {
+        *ui = fixture(DesktopShortcuts::Registered);
+        ui.platform = platform::PlatformState::preview(platform::Capabilities::WINDOWS);
+        ui.host = platform::PlatformHost::Fixture(Vec::new());
+        ui.settings.ui_language = Some("pt".into());
+        crate::desktop::i18n::apply(Some("pt"));
+        ui.settings.labs.spoken_formatting = true;
+        ui.settings.labs.spoken_symbols = true;
+        ui.settings.paste_with_shift = false;
+        ui.labs_open = true;
+        ui.lab_store.group = Some(crate::labs::Group::Output);
+        ui.lab_store.tab = labs::Tab::On;
+    }),
     ("linux-labs", |ui| {
         *ui = portal_fixture();
         ui.platform.caps = platform::Capabilities::LINUX;

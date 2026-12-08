@@ -7,9 +7,11 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.R
 import ly.anoma.hex.label
 import ly.anoma.hex.speech.DictationLanguage
+import ly.anoma.hex.speech.LivePreview
 import ly.anoma.hex.speech.Style
 import ly.anoma.hex.useInter
 import kotlin.math.roundToInt
@@ -20,7 +22,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     private enum class Page(val title: Int) {
         Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
-        Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
+        Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard), Preview(R.string.live_preview),
     }
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var page = Page.Home
@@ -66,6 +68,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
                 row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }
+                if (BuildConfig.TINY_ASR_PORTUGUESE)
+                    row(s(R.string.live_preview), more(s(prefs.livePreview.label))) { show(Page.Preview) }
                 if (prefs.translation && prefs.translatable)
                     row(s(R.string.keyboard_menu_next_dictation),
                         more(s(if (ime.nextEnglish != false) R.string.keyboard_paste_english else R.string.keyboard_paste_spoken))) {
@@ -73,8 +77,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                     }
                 row(s(R.string.keyboard_menu_feedback), s(R.string.keyboard_menu_arrow)) { show(Page.Feedback) }
                 row(s(R.string.keyboard_menu_clean), onOff(prefs.clean)) { prefs.clean = !prefs.clean; home() }
-                row(s(R.string.keyboard_menu_translate), onOff(prefs.translation)) {
-                    prefs.translation = !prefs.translation; ime.nextEnglish = null; home()
+                if (!BuildConfig.TINY_ASR_PORTUGUESE) {
+                    row(s(R.string.keyboard_menu_translate), onOff(prefs.translation)) {
+                        prefs.translation = !prefs.translation; ime.nextEnglish = null; home()
+                    }
                 }
                 // Labs › Keyboard › Volume in the Hex menu: Android's own volume panel, as a volume key shows it. The
                 // volume stays as it is until the person moves a slider; the keyboard and its field stay open.
@@ -93,7 +99,11 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             Page.Style -> Style.entries.forEach { value -> row(s(value.label), if (prefs.style == value) chosen else "") {
                 prefs.style = value; home()
             } }
-            Page.Language -> (listOf(null) + DictationLanguage.entries).forEach { value ->
+            Page.Preview -> LivePreview.entries.forEach { mode ->
+                row(s(mode.label), if (prefs.livePreview == mode) chosen else "") { prefs.livePreview = mode; home() }
+            }
+            Page.Language -> (if (BuildConfig.TINY_ASR_PORTUGUESE) listOf(DictationLanguage.Portuguese)
+                else listOf(null) + DictationLanguage.entries).forEach { value ->
                 row(value?.label ?: automatic(choices = true), if (prefs.language == value) chosen else "") {
                     prefs.language = value; ime.nextEnglish = null; close()
                 }

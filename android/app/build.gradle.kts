@@ -4,6 +4,7 @@ import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.GZIPInputStream
 
 plugins {
     id("com.android.application")
@@ -41,6 +42,48 @@ val prepareSpeechModel by tasks.registering {
             Files.move(part, file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(part)
+        }
+    }
+}
+
+// A local debug APK with one offline model, alongside the regular Hex install.
+val portugueseBuild = providers.gradleProperty("hexPortuguese").map { it.toBooleanStrict() }.orElse(false).get()
+val tinyAsrRevision = "074a32767c4e9a1088355399156372b38ee09354"
+val tinyAsrAssets = layout.buildDirectory.dir("generated/tinyasr/assets")
+val prepareTinyAsrModel by tasks.registering {
+    val files = mapOf(
+        "en-es-it-pt.tzf" to "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+        "silero_vad.onnx" to "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    )
+    inputs.property("revision", tinyAsrRevision)
+    inputs.property("sha256", files)
+    outputs.files(files.keys.map { tinyAsrAssets.map { dir -> dir.file(it) } })
+    doLast {
+        val dir = tinyAsrAssets.get().asFile.toPath()
+        Files.createDirectories(dir)
+        for ((name, hash) in files) {
+            val compressed = Files.createTempFile(dir, "tinyasr", ".gz")
+            val unpacked = Files.createTempFile(dir, "tinyasr", ".part")
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                URI("https://raw.githubusercontent.com/dkaraush/tinyasr/$tinyAsrRevision/models/$name.gz")
+                    .toURL().openConnection().apply {
+                        connectTimeout = 30_000
+                        readTimeout = 120_000
+                    }.getInputStream().use { stream ->
+                        DigestInputStream(stream, digest).use {
+                            Files.copy(it, compressed, StandardCopyOption.REPLACE_EXISTING)
+                        }
+                    }
+                check(digest.digest().joinToString("") { "%02x".format(it) } == hash) { "tinyasr checksum mismatch: $name" }
+                GZIPInputStream(Files.newInputStream(compressed)).use {
+                    Files.copy(it, unpacked, StandardCopyOption.REPLACE_EXISTING)
+                }
+                Files.move(unpacked, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(compressed)
+                Files.deleteIfExists(unpacked)
+            }
         }
     }
 }
@@ -110,10 +153,16 @@ android {
         buildConfigField("String", "FEEDBACK_KEY", "\"$feedbackKey\"")
         // Labs › Diagnostics: Hex Preview and debug builds (below), never the Play release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
+        buildConfigField("boolean", "TINY_ASR_PORTUGUESE", portugueseBuild.toString())
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild.cmake {
             arguments += listOf("-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
-            targets += listOf("hexspeech", "hexenglish")
+            if (portugueseBuild) {
+                arguments += "-DHEX_TINY_ASR_REVISION=$tinyAsrRevision"
+                targets += "hextinyasr"
+            } else {
+                targets += listOf("hexspeech", "hexenglish")
+            }
         }
     }
     externalNativeBuild.cmake {
@@ -135,7 +184,14 @@ android {
         }
     }
     buildTypes {
-        debug { buildConfigField("boolean", "DIAGNOSTICS", "true") }
+        debug {
+            buildConfigField("boolean", "DIAGNOSTICS", (!portugueseBuild).toString())
+            if (portugueseBuild) {
+                applicationIdSuffix = ".pt"
+                versionNameSuffix = "-pt"
+                resValue("string", "app_name", "Hex Português")
+            }
+        }
         release {
             isDebuggable = false
             isJniDebuggable = false
@@ -164,8 +220,9 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     // TypingModel.asset maps each typing file through openFd, which fails on a compressed asset (TypingAssetsTest).
     // Labs › Dictation sounds hands SoundPool each sound through openFd too.
-    androidResources { noCompress += listOf("bin", "hextm", "valid", "capitals", "spellings", "wav") }
-    sourceSets["main"].assets.srcDir(modelAssets)
+    val speechModelExtensions = if (portugueseBuild) listOf("tzf", "onnx") else emptyList()
+    androidResources { noCompress += listOf("bin", "hextm", "valid", "capitals", "spellings", "wav") + speechModelExtensions }
+    sourceSets["main"].assets.srcDir(if (portugueseBuild) tinyAsrAssets else modelAssets)
     sourceSets["main"].assets.srcDir(soundAssets)
     // The same plain-text Android policy ships in Settings and in the Play listing drafts.
     sourceSets["main"].assets.srcDir(rootProject.file("play/policy"))
@@ -178,6 +235,9 @@ android {
 }
 
 androidComponents {
+    beforeVariants { variant ->
+        if (portugueseBuild && variant.buildType != "debug") variant.enable = false
+    }
     onVariants(selector().withBuildType("preview")) { variant ->
         val name = "${android.defaultConfig.versionName}-preview.$previewBuild"
         variant.outputs.forEach { it.versionCode.set(previewBuild); it.versionName.set(name) }
@@ -214,7 +274,9 @@ val verifyTypingModels by tasks.registering {
         }
     }
 }
-tasks.named("preBuild").configure { dependsOn(prepareSpeechModel, prepareDictationSounds, verifyInter, verifyTypingModels) }
+tasks.named("preBuild").configure {
+    dependsOn(if (portugueseBuild) prepareTinyAsrModel else prepareSpeechModel, prepareDictationSounds, verifyInter, verifyTypingModels)
+}
 // Every native library the APK ships, Hex's own and AndroidX's prebuilt ones, gets the check Hex's get when they are built
 // (src/main/cpp/check-imports.cmake): no call that starts, replaces or traces a process or loads a shared object, and
 // nothing exported but JNI entry points.

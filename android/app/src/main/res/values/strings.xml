@@ -49,6 +49,7 @@
     <!-- The speech model, in setup and in Dictation -->
     <string name="model_title">Speech model</string>
     <string name="model_ready">Runs on this phone, even offline</string>
+    <string name="model_tinyasr_ready" translatable="false">tinyasr · Português · Offline</string>
     <string name="model_available">Using the smaller built-in model</string>
     <string name="model_stopped">Download stopped. Using the smaller built-in model.</string>
     <string name="model_no_connection">No connection. Using the smaller built-in model.</string>
@@ -97,6 +98,9 @@
     <string name="dictation_format_lists_detail">Say “first, second” or “bullet” for a list</string>
     <string name="dictation_spoken_punctuation">Spoken punctuation</string>
     <string name="dictation_spoken_punctuation_detail">Say “comma” or “question mark” for the mark</string>
+    <string name="dictation_spoken_punctuation_detail_pt">Say “vírgula” or “ponto de interrogação” for the mark</string>
+    <string name="spoken_reais">Spoken amounts in reais</string>
+    <string name="spoken_reais_detail">Write “quinze reais e quarenta centavos” as R$ 15,40</string>
     <string name="dictation_end_with_period">End with a period</string>
     <string name="dictation_end_with_period_detail">Off drops the final period, keeps ? and !</string>
     <string name="settings_translate">Translate what I say</string>
@@ -153,6 +157,10 @@
     <string name="labs_dictation">Dictation</string>
     <!-- Labs › Dictation › Faster English dictation. Never name a speech engine or model in these. %1$d: the download's
          size in MB (ModelStore.english). -->
+    <string name="live_preview">Live preview</string>
+    <string name="live_preview_off">No preview</string>
+    <string name="live_preview_one_line">One line</string>
+    <string name="live_preview_dedicated">Dedicated row</string>
     <string name="fast_english">Faster English dictation</string>
     <string name="fast_english_detail">Several times faster after a one-time %1$d MB download. Other languages are unchanged.</string>
     <string name="fast_english_download">Download %1$d MB</string>
