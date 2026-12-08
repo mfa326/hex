@@ -41,6 +41,7 @@ import ly.anoma.hex.R
 import ly.anoma.hex.diagnostics.Diagnostics
 import ly.anoma.hex.speech.LOW_MEMORY_NOTE
 import ly.anoma.hex.speech.MIC_MUTED_NOTE
+import ly.anoma.hex.speech.LONGEST_DICTATION_NOTE
 import ly.anoma.hex.speech.LocalSpeech
 import ly.anoma.hex.speech.DictationFixStore
 import ly.anoma.hex.speech.DictationPlace
@@ -75,7 +76,7 @@ internal fun Context.speechNote(note: String?) = when (note) {
     "No speech heard" -> getString(R.string.keyboard_note_no_speech)
     MIC_MUTED_NOTE -> getString(R.string.keyboard_note_mic_muted)
     "Speech model unavailable" -> getString(R.string.keyboard_note_model)
-    "Stopped at 1 minute" -> getString(R.string.keyboard_note_minute)
+    LONGEST_DICTATION_NOTE -> getString(R.string.keyboard_note_minute)
     LOW_MEMORY_NOTE -> getString(R.string.keyboard_note_low_memory)
     else -> note
 }
@@ -598,7 +599,7 @@ class HexKeyboard : InputMethodService() {
             voice.status(phase, spoken ?: barText(phase), livePreview)
             if (voice.collapsed) return
             // A failed dictation says so for a moment before the keyboard comes back, unless its text
-            // already went back: the 1-minute stop inserts and then adds that note.
+            // already went back: the 3-minute stop inserts and then adds that note.
             if (spoken != null && phase == SpeechPhase.Idle && !left) {
                 voice.removeCallbacks(pendingLeave)
                 voice.postDelayed(pendingLeave, VOICE_NOTE_MS)

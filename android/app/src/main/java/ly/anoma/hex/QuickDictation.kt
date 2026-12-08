@@ -106,7 +106,7 @@ class QuickDictationTile : TileService() {
 }
 
 /** The sheet: it starts listening as it opens, with the keyboard's dictation (the same language, style, model, notes
- * and 1-minute stop), and copies the text. ✕, Back or a tap outside it discard the dictation: nothing is copied. It
+ * and 3-minute stop), and copies the text. ✕, Back or a tap outside it discard the dictation: nothing is copied. It
  * makes no network request: it neither resumes the model download ([OfflineScreen]) nor checks for updates. */
 class QuickDictationActivity : ComponentActivity(), OfflineScreen {
     private val speech by lazy { SpeechPreferences(this) }
@@ -180,7 +180,7 @@ class QuickDictationActivity : ComponentActivity(), OfflineScreen {
     private fun copy(text: String) {
         getSystemService(ClipboardManager::class.java)?.setPrimaryClip(hexClip(getString(R.string.app_name), text))
         copied = true
-        // MicCapture publishes a note (the 1-minute stop, low memory) right after this text: decide once it has.
+        // MicCapture publishes a note (the 3-minute stop, low memory) right after this text: decide once it has.
         window.decorView.post {
             QuickDictation.closeAfterCopyMs(note != null, Build.VERSION.SDK_INT)?.let { window.decorView.postDelayed(::close, it) }
         }

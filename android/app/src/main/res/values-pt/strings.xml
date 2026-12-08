@@ -1,4 +1,5 @@
 <resources>
+    <string name="keyboard_note_minute">Parou em 3 minutos</string>
     <string name="dictation_spoken_punctuation">Pontuação falada</string>
     <string name="dictation_spoken_punctuation_detail">Diga “comma” ou “question mark” para inserir o sinal</string>
     <string name="dictation_spoken_punctuation_detail_pt">Diga “vírgula” ou “ponto de interrogação” para inserir o sinal</string>
