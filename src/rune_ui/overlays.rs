@@ -21,8 +21,6 @@ pub(crate) enum Menu {
     InputSourceModel(usize),
     /// An input source's language in keyboard model switching.
     InputSourceLanguage(usize),
-    /// How long History keeps dictations.
-    HistoryRetention,
     /// The installed models History's Transcribe again offers.
     HistoryAgain,
     /// The language of Transcribe again's chosen model, for that run.
@@ -42,7 +40,4 @@ pub(crate) enum Menu {
     Pick(&'static str),
     /// A detected call provider's policy, by its row.
     Call(usize),
-    /// A saved Annotate auto-send rule's destination menu, by its row.
-    #[cfg(hex_capture)]
-    RoutingRule(usize),
 }

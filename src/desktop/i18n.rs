@@ -21,6 +21,7 @@ mod classic_indicator;
 mod cleanup;
 mod clipboard_phrase;
 mod clock;
+mod cohere_v2;
 mod confirm_cancel;
 mod dictation_menu;
 mod failures;
@@ -54,12 +55,14 @@ mod speaker_names;
 mod strings;
 mod style;
 mod text_language;
+mod tiny_asr;
 mod traditional_chinese;
 mod transcript_edits;
 mod turkish;
 mod unified_capture;
 mod voice_isolation;
 mod voice_remote;
+mod window_refresh;
 
 pub(crate) use clock::{clock_time, twelve_hour_clock};
 
@@ -453,6 +456,8 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(unified_capture::TRANSLATIONS)
         .chain(routing::TRANSLATIONS)
         .chain(chinese_output::TRANSLATIONS)
+        .chain(cohere_v2::TRANSLATIONS)
+        .chain(tiny_asr::TRANSLATIONS)
         .chain(classic_indicator::TRANSLATIONS)
         .chain(meet_app::TRANSLATIONS)
         .chain(bluetooth_warm::TRANSLATIONS)
@@ -461,6 +466,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(meeting_events::TRANSLATIONS)
         .chain(rise_and_fall::TRANSLATIONS)
         .chain(voice_remote::TRANSLATIONS)
+        .chain(window_refresh::TRANSLATIONS)
 }
 
 #[cfg(test)]
@@ -863,6 +869,7 @@ mod tests {
         #[cfg(hex_capture)]
         include_str!("../rune_ui/capture_capsule/toolbar.rs"),
         include_str!("../rune_ui/settings.rs"),
+        include_str!("../rune_ui/sidebar.rs"),
         include_str!("../rune_ui/shortcut_mode.rs"),
         include_str!("../rune_ui/sound_sets.rs"),
         include_str!("../rune_ui/calls.rs"),

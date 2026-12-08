@@ -238,6 +238,10 @@ pub enum ControlReply {
     Done {
         message: String,
         changed: bool,
+        /// `meeting-record`: the recording's id, once it is confirmed
+        /// recording (absent on a reply sent before then).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
     },
     Status(Box<StatusReport>),
     Settings {
@@ -272,6 +276,17 @@ impl ControlReply {
         Self::Done {
             message: message.into(),
             changed: true,
+            id: None,
+        }
+    }
+
+    /// A done reply naming what it acted on, such as the recording a
+    /// `meeting-record` confirmed.
+    pub fn done_with_id(message: impl Into<String>, id: impl Into<String>) -> Self {
+        Self::Done {
+            message: message.into(),
+            changed: true,
+            id: Some(id.into()),
         }
     }
 
@@ -279,6 +294,7 @@ impl ControlReply {
         Self::Done {
             message: message.into(),
             changed: false,
+            id: None,
         }
     }
 
@@ -701,6 +717,11 @@ pub struct MeetingReport {
     pub id: Option<String>,
     pub title: Option<String>,
     pub elapsed_seconds: Option<u64>,
+    /// While recording or stopping with Labs › Meeting status in the API
+    /// on: when the recording started, in Unix epoch milliseconds, the same
+    /// on every poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
     /// While `transcribing` with Labs › Meeting status in the API on: how
     /// much of the recording the final transcript has covered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -889,11 +910,22 @@ pub fn model_selection_in(
     use crate::labs::Feature;
     let policy = crate::policy::Policy::current();
     let labs = ModelLabs {
-        k_quants: Feature::KQuantModels.enabled_under(settings, policy),
+        k_quants: Feature::KQuantModels.enabled_under(settings, policy)
+            && crate::labs::k_quants_run_on(settings.transcription_device),
         parakeet_ultra: Feature::ParakeetUltra.enabled_under(settings, policy),
         tiny_asr: Feature::TinyAsr.enabled_under(settings, policy),
     };
     model_selection_where(settings, model, language, labs)
+}
+
+/// What an import with K-quant weights needs before it can be chosen.
+fn k_quant_requirement() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "its weights need Labs › Smaller model files: hex labs on k-quant-models"
+    } else {
+        "its weights need Labs › Smaller model files and the speech engine on the CPU: \
+         hex labs on k-quant-models && hex settings set transcription_device cpu"
+    }
 }
 
 /// The Labs that gate which models can be chosen.
@@ -973,18 +1005,15 @@ fn model_selection_where(
             format!("`{model}` can't be used: turn on Labs › TinyASR: hex labs on tiny-asr"),
         ));
     }
-    // An import whose weights use the K quants runs only on macOS, with its
-    // Labs toggle on.
+    // An import whose weights use the K quants runs only with its Labs
+    // toggle on, and on Linux and Windows only on the CPU.
     if let Some(TranscriptionModelId::Custom(id)) = parsed
         && custom_models::uses_k_quants(id)
         && !k_quants
     {
         return Err(ControlError::new(
             "model-unavailable",
-            format!(
-                "`{model}` can't be used: its weights need Labs › Smaller model files on macOS: \
-                 hex labs on k-quant-models"
-            ),
+            format!("`{model}` can't be used: {}", k_quant_requirement()),
         ));
     }
     let id = parsed
@@ -1175,9 +1204,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, "model-unavailable");
         assert!(
-            error
-                .message
-                .contains("Labs › Smaller model files on macOS"),
+            error.message.contains("Labs › Smaller model files"),
             "{}",
             error.message
         );
@@ -1201,29 +1228,34 @@ mod tests {
             crate::transcription::models::TranscriptionModelId::Custom(plain)
         );
         // `hex settings apply` turns the lab on and chooses these weights in
-        // one payload, while this process's own switch stays off (the lab is
-        // macOS only).
-        if cfg!(target_os = "macos") {
-            let rules = settings::ShortcutRules {
-                key_named: |name| Err(format!("no key {name}")),
-                rule: |_, _| Ok(()),
-            };
-            let payload = serde_json::json!({
-                "transcription.model": k_quant.as_str(),
-                "labs.k_quant_models": true,
-            });
-            let refused = serde_json::json!({ "transcription.model": k_quant.as_str() });
-            let error =
-                settings::apply_all(&settings, refused.as_object().unwrap(), &rules).unwrap_err();
-            assert_eq!(error.code, "model-unavailable");
-            let change =
-                settings::apply_all(&settings, payload.as_object().unwrap(), &rules).unwrap();
-            assert!(change.settings.labs.k_quant_models);
-            assert_eq!(
-                change.settings.transcription.model,
-                crate::transcription::models::TranscriptionModelId::Custom(k_quant)
-            );
-        }
+        // one payload, while this process's own switch stays off. On Linux
+        // and Windows they run only on the CPU, so the lab alone isn't enough
+        // there (#3590).
+        let rules = settings::ShortcutRules {
+            key_named: |name| Err(format!("no key {name}")),
+            rule: |_, _| Ok(()),
+        };
+        let apply = |payload: serde_json::Value| {
+            settings::apply_all(&settings, payload.as_object().unwrap(), &rules)
+        };
+        let refused = apply(serde_json::json!({ "transcription.model": k_quant.as_str() }));
+        assert_eq!(refused.unwrap_err().code, "model-unavailable");
+        let lab_only = apply(serde_json::json!({
+            "transcription.model": k_quant.as_str(),
+            "labs.k_quant_models": true,
+        }));
+        assert_eq!(lab_only.is_ok(), cfg!(target_os = "macos"));
+        let change = apply(serde_json::json!({
+            "transcription.model": k_quant.as_str(),
+            "labs.k_quant_models": true,
+            "transcription_device": "cpu",
+        }))
+        .unwrap();
+        assert!(change.settings.labs.k_quant_models);
+        assert_eq!(
+            change.settings.transcription.model,
+            crate::transcription::models::TranscriptionModelId::Custom(k_quant)
+        );
         crate::transcription::custom_models::remove(k_quant).unwrap();
         crate::transcription::custom_models::remove(plain).unwrap();
         crate::transcription::models::set_test_models_dir(None);
@@ -1571,10 +1603,30 @@ mod tests {
     }
 
     #[test]
+    fn done_names_an_id_only_when_it_has_one() {
+        let plain = ControlResponse::from(ControlReply::done("Started"));
+        let plain = serde_json::to_value(plain).unwrap();
+        assert_eq!(plain.get("id"), None);
+        let named = serde_json::to_value(ControlResponse::from(ControlReply::done_with_id(
+            "Recording “Design sync”",
+            "1790000500000-1002",
+        )))
+        .unwrap();
+        assert_eq!(named["id"], "1790000500000-1002");
+        assert_eq!(named["changed"], true);
+        let old: ControlResponse = serde_json::from_value(serde_json::json!(
+            {"version": CONTROL_VERSION, "status": "done", "message": "Started", "changed": true}
+        ))
+        .unwrap();
+        assert_eq!(old.reply, ControlReply::done("Started"));
+    }
+
+    #[test]
     fn every_reply_round_trips() {
         for reply in [
             ControlReply::done("Started dictation"),
             ControlReply::unchanged("Already recording"),
+            ControlReply::done_with_id("Recording “Design sync”", "1790000500000-1002"),
             ControlReply::Status(Box::default()),
             ControlReply::Settings {
                 settings: vec![settings::SettingValue {
@@ -1741,10 +1793,7 @@ mod tests {
         let french = pick("whisper_large_v3_turbo", Some("fr")).unwrap();
         assert_eq!(french.language, "fr");
         // Whisper's wildcard takes any language Hex knows, not any string.
-        for (model, language) in [
-            ("whisper_large_v3_turbo", "klingon"),
-            ("sense_voice_small", "de"),
-        ] {
+        for (model, language) in [("whisper_large_v3_turbo", "klingon"), ("parakeet_v2", "de")] {
             assert_eq!(
                 pick(model, Some(language)).unwrap_err().code,
                 "invalid-value",

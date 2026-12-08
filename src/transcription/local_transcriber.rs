@@ -72,11 +72,33 @@ const PREWARM_SAMPLES: usize = 24_000;
 /// missed streaming deadlines ran a 35 s clip at about 0.4× real time.
 const SLOW_WARM_MS: u128 = 300;
 
+/// 8 s of silence: what Auto times the GPU and the CPU on before it picks the
+/// CPU. On a 1.5 s run a GPU's fixed cost per run can outweigh the work, so a
+/// GPU that ran real dictation 2.5× faster lost by 12 ms and was remembered as
+/// slow (#3503); a dictation-length run times the work itself.
+const COMPARE_SAMPLES: usize = 8 * 16_000;
+
 /// Settings › Speech engine (`transcription_device`), for every later load.
 static DEVICE: AtomicU8 = AtomicU8::new(0);
 
+/// Whether [`set_device`] ran in this process; a command that never loaded
+/// settings reads the saved choice instead ([`chosen_device`]).
+static DEVICE_SET: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn set_device(device: TranscriptionDevice) {
     DEVICE.store(device as u8, Ordering::Relaxed);
+    DEVICE_SET.store(true, Ordering::Relaxed);
+}
+
+/// Settings › Speech engine as this process applied it, or as saved when it
+/// never loaded settings (`hex model import`), so a gate that depends on it
+/// reads the person's choice. A test starts from Auto.
+pub(crate) fn chosen_device() -> TranscriptionDevice {
+    if DEVICE_SET.load(Ordering::Relaxed) || cfg!(test) {
+        device()
+    } else {
+        crate::app_settings::AppSettings::saved_transcription_device()
+    }
 }
 
 pub(crate) fn device() -> TranscriptionDevice {
@@ -639,12 +661,17 @@ impl LocalTranscriber {
     /// that still runs to that cap ran the whole graph on the device, so
     /// that is a warm model, not a failed device.
     fn warm_on_silence(&mut self) -> Result<()> {
+        self.warm_on_silence_for(PREWARM_SAMPLES)
+    }
+
+    /// [`Self::warm_on_silence`] with `samples` of silence.
+    fn warm_on_silence_for(&mut self, samples: usize) -> Result<()> {
         let result = {
             let Some(gguf) = self.gguf_mut() else {
                 return Ok(());
             };
             gguf.session
-                .warm(&vec![0.0; PREWARM_SAMPLES], &gguf.options)
+                .warm(&vec![0.0; samples], &gguf.options)
                 .map(drop)
                 .wrap_err("transcription failed")
         };
@@ -929,8 +956,8 @@ impl LocalTranscriber {
         let Some(gguf) = self.gguf() else {
             return self;
         };
-        let (gpu_ms, gpu) = (gguf.warm_ms, gguf.gpu.clone());
-        let cpu = match Self::load_on(
+        let gpu_ms = gguf.warm_ms;
+        let mut cpu = match Self::load_on(
             &self.selection,
             Backend::Cpu,
             None,
@@ -952,16 +979,64 @@ impl LocalTranscriber {
             cpu_ms,
             "timed a warm 1.5 s run on the integrated GPU and the CPU"
         );
-        if cpu_ms >= gpu_ms {
-            return self;
+        let mut gpu = self;
+        if check_canceled(canceled).is_err() {
+            return gpu;
         }
-        if let Some(gpu) = &gpu {
+        let gpu_ms = match gpu.time_silence(COMPARE_SAMPLES) {
+            Ok(ms) => ms,
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not time a longer run on the GPU; keeping it"
+                );
+                return gpu;
+            }
+        };
+        // The GPU failed during that run and this model reloaded on the CPU.
+        if gpu.gguf().is_none_or(|gguf| gguf.gpu.is_none()) {
+            return gpu;
+        }
+        if check_canceled(canceled).is_err() {
+            return gpu;
+        }
+        let cpu_ms = match cpu.time_silence(COMPARE_SAMPLES) {
+            Ok(ms) => ms,
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not time a longer run on the CPU; keeping the GPU"
+                );
+                return gpu;
+            }
+        };
+        tracing::info!(
+            gpu_ms,
+            cpu_ms,
+            "timed a warm 8 s run on the integrated GPU and the CPU"
+        );
+        if cpu_ms >= gpu_ms {
+            return gpu;
+        }
+        if let Some(device) = gpu.gguf().and_then(|gguf| gguf.gpu.as_ref()) {
             gpu_health::record_slow(
-                gpu,
-                &format!("a warm 1.5 s run took {gpu_ms} ms on the GPU and {cpu_ms} ms on the CPU"),
+                device,
+                &format!("a warm 8 s run took {gpu_ms} ms on the GPU and {cpu_ms} ms on the CPU"),
             );
         }
         cpu
+    }
+
+    /// Times `samples` of silence through the warm model, in milliseconds,
+    /// capped at the longest clip the model takes in one run.
+    fn time_silence(&mut self, samples: usize) -> Result<u128> {
+        let samples = self
+            .gguf()
+            .and_then(|gguf| gguf.max_audio_samples)
+            .map_or(samples, |max| samples.min(max));
+        let started = Instant::now();
+        self.warm_on_silence_for(samples)?;
+        Ok(started.elapsed().as_millis())
     }
 
     /// Whether `error` came from the GPU this model runs on failing.

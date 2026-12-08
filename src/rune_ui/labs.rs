@@ -1,6 +1,6 @@
 //! Labs: one sidebar item that opens a store of every Labs feature
 //! (`crate::labs`), each off by default. Discover shows what's new, then
-//! every lab as a card under its group's collapsible header, and Turned on
+//! every lab as a card under its group's collapsible header, and Enabled
 //! what's on. Each card shows its description and switch, and while on any
 //! settings the lab has of its own. A feature with its own pane (Voice Filter,
 //! Modes editor) joins the main sidebar while on and is hidden
@@ -183,7 +183,7 @@ impl Lab {
     }
 }
 
-/// Discover lists every lab; Turned on only those that are on.
+/// Discover lists every lab; Enabled only those that are on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Tab {
     #[default]
@@ -473,7 +473,7 @@ impl Store {
 pub(crate) struct LabsLink {
     /// The lab to show, by its id: its group's chip is selected.
     pub(crate) lab: Option<String>,
-    /// Turned on instead of Discover (`?tab=on`).
+    /// Enabled instead of Discover (`?tab=on`).
     pub(crate) turned_on: bool,
     /// The chip selected (`?category=<id>`).
     pub(crate) category: Option<String>,
@@ -920,10 +920,16 @@ fn rows(ui: &Ui) -> Vec<Row> {
     rows.push(row(Feature::BenchmarkDetails, None));
     rows.push(row(Feature::ModelInPlace, None));
     // Metal has the K-quant kernels; the Vulkan builds embed shaders only for
-    // the catalog's types.
-    if caps.os == super::platform::Os::Macos {
-        rows.push(row(Feature::KQuantModels, None));
-    }
+    // the catalog's types, so elsewhere these files run on the CPU (#3590).
+    rows.push(Row {
+        note: (caps.os != super::platform::Os::Macos
+            && ui.settings.transcription_device != crate::app_settings::TranscriptionDevice::Cpu)
+            .then(|| {
+            tr("These files run only on the CPU. Set General › Speech engine to CPU to use them.")
+                .to_owned()
+        }),
+        ..row(Feature::KQuantModels, None)
+    });
     rows.push(row(Feature::PickerDownloaded, None));
     // The card names the kinds the drop target offers, unless an
     // organization's lock already says why it can't be used.
@@ -954,26 +960,13 @@ fn rows(ui: &Ui) -> Vec<Row> {
     if caps.airpods_direct_capture {
         rows.push(row(Feature::AirPodsDirectCapture, Some(&MIC)));
     }
-    let ultra_locked = Feature::ParakeetUltra.managed().is_none()
-        && Feature::ParakeetUltra.off_refusal(&ui.settings).is_some();
-    let ultra = row(Feature::ParakeetUltra, None);
-    // A managed row already says so.
-    rows.push(if ultra.locked || !ultra_locked {
-        ultra
-    } else {
-        Row {
-            locked: true,
-            about: tr("On while it is the dictation model. Choose another model to turn it off.")
-                .into(),
-            ..ultra
-        }
-    });
-    if caps.os != super::platform::Os::Macos {
-        let tiny_locked = Feature::TinyAsr.managed().is_none()
-            && Feature::TinyAsr.off_refusal(&ui.settings).is_some();
-        let tiny = row(Feature::TinyAsr, None);
-        rows.push(if tiny.locked || !tiny_locked {
-            tiny
+    // A model's lab stays on while it is the dictation model, until a switch to
+    // another succeeds; a managed row already says so.
+    let model_row = |feature: Feature| {
+        let locked = feature.managed().is_none() && feature.off_refusal(&ui.settings).is_some();
+        let row = row(feature, None);
+        if row.locked || !locked {
+            row
         } else {
             Row {
                 locked: true,
@@ -981,9 +974,13 @@ fn rows(ui: &Ui) -> Vec<Row> {
                     "On while it is the dictation model. Choose another model to turn it off.",
                 )
                 .into(),
-                ..tiny
+                ..row
             }
-        });
+        }
+    };
+    rows.push(model_row(Feature::ParakeetUltra));
+    if caps.os != super::platform::Os::Macos {
+        rows.push(model_row(Feature::TinyAsr));
     }
     if caps.share_shortcut {
         rows.push(row(Feature::ShareShortcut, Some(&KEYBOARD)));
@@ -1072,11 +1069,11 @@ fn live_text_note_for(
         .collect();
     match streaming.as_slice() {
         [first, second, ..] => Some(tr_named(
-            "This speech model doesn't show live words; pick {first} or {second}",
+            "This speech model doesn't show live words. Pick {first} or {second}.",
             &[("first", first), ("second", second)],
         )),
         [only] => Some(tr_fill(
-            "This speech model doesn't show live words; pick {}",
+            "This speech model doesn't show live words. Pick {}.",
             only,
         )),
         [] => Some(tr("The selected speech model doesn't show live words").to_owned()),
