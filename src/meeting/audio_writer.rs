@@ -16,7 +16,18 @@ const MAX_SAMPLES: u64 = (u32::MAX as u64 - (HEADER_BYTES - 8)) / 4;
 const FLUSH_AFTER: Duration = Duration::from_secs(30);
 const ZEROES: [u8; 4096] = [0; 4096];
 
+/// The shortest gap padded before a stream's first packet: one 20 ms echo
+/// frame, as a fraction of a second.
+const RESUMED_MIN_GAP_DIVISOR: u32 = 50;
+
 /// Compare adjacent packet clocks, never a crystal's accumulated drift.
+///
+/// Within one stream, packets arrive in bursts, so only a second or more
+/// unexplained by the samples counts as an outage. A stream that just
+/// restarted ([`AudioPacket::resumed`]) really did lose the time since the
+/// last packet, and an unpadded break shifts every later sample of this
+/// source earlier against the other track, out of echo suppression's reach
+/// (#3926), so any gap of a frame or more is padded there.
 pub(super) fn missing_samples(previous_us: Option<u64>, packet: &AudioPacket) -> u64 {
     let Some(previous) = previous_us else {
         return 0;
@@ -24,7 +35,12 @@ pub(super) fn missing_samples(previous_us: Option<u64>, packet: &AudioPacket) ->
     let elapsed = packet.arrival_us.saturating_sub(previous);
     let expected = (u128::from(elapsed) * u128::from(packet.sample_rate) / 1_000_000) as u64;
     let missing = expected.saturating_sub(packet.samples.len() as u64);
-    if missing >= u64::from(packet.sample_rate) {
+    let threshold = if packet.resumed {
+        (packet.sample_rate / RESUMED_MIN_GAP_DIVISOR).max(1)
+    } else {
+        packet.sample_rate
+    };
+    if missing >= u64::from(threshold) {
         missing
     } else {
         0
@@ -155,7 +171,10 @@ impl Track {
     }
 }
 
-fn header(rate: u32, samples: u64) -> [u8; 44] {
+/// A plain mono IEEE-float `fmt ` chunk. Never `WAVE_FORMAT_EXTENSIBLE`:
+/// its channel mask would pin the one channel to the front-left speaker,
+/// and players would route it to the left ear only.
+pub(super) fn header(rate: u32, samples: u64) -> [u8; 44] {
     let mut bytes = [0; 44];
     bytes[..4].copy_from_slice(b"RIFF");
     bytes[4..8].copy_from_slice(&(36 + samples as u32 * 4).to_le_bytes());
@@ -288,6 +307,32 @@ mod tests {
         manifest.samples = MAX_SAMPLES;
         assert!(track.write(&mut packet, &mut manifest).is_err());
         drop(track);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn empty_and_live_tracks_are_plain_mono_float_without_a_channel_mask() {
+        let dir = std::env::temp_dir().join(format!("hex-write-mono-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+        sender
+            .send(super::super::tests::packet_at(
+                MeetingSource::System,
+                100,
+                1600,
+            ))
+            .unwrap();
+        drop(sender);
+        write_tracks(&dir, receiver, None, &AtomicU64::new(u64::MAX)).unwrap();
+        for name in ["system.wav", "microphone.wav"] {
+            let bytes = std::fs::read(dir.join(name)).unwrap();
+            // Format 3 (IEEE float), not 0xFFFE with a front-left mask.
+            assert_eq!(&bytes[12..20], b"fmt \x10\0\0\0", "{name}");
+            assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), 3, "{name}");
+            assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 1, "{name}");
+            let spec = hound::WavReader::open(dir.join(name)).unwrap().spec();
+            assert_eq!(spec.sample_format, hound::SampleFormat::Float);
+            assert_eq!(spec.bits_per_sample, 32);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

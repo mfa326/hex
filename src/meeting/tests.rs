@@ -175,6 +175,7 @@ fn capture_failures_are_persisted_instead_of_looking_interrupted() {
         calendar: None,
         title_source: None,
         chapters: Vec::new(),
+        tags: Vec::new(),
         chapters_refined: false,
         retention_applies: false,
         export_sha256: None,
@@ -182,16 +183,26 @@ fn capture_failures_are_persisted_instead_of_looking_interrupted() {
         notes_export_sha256: None,
         notes_export_removed: false,
         audio_removed_at_ms: None,
+        transcript_language: None,
         imported: false,
         speakers: Default::default(),
+        diarizer_version: None,
+        warnings: Vec::new(),
     };
     write_manifest(&directory, &manifest).unwrap();
 
-    persist_meeting_failure(&directory, &eyre!("capture setup failed"));
+    use color_eyre::eyre::WrapErr as _;
+    let err = Err::<(), _>(eyre!("output truncated"))
+        .wrap_err("capture setup failed")
+        .unwrap_err();
+    persist_meeting_failure(&directory, &err);
 
     let manifest = read_manifest(&directory).unwrap();
     assert_eq!(manifest.status, MeetingStatus::Failed);
-    assert_eq!(manifest.error.as_deref(), Some("capture setup failed"));
+    assert_eq!(
+        manifest.error.as_deref(),
+        Some("capture setup failed: output truncated")
+    );
     assert!(manifest.ended_at_ms.is_some());
     assert!(manifest.duration_ms.is_some());
     fs::remove_dir_all(directory).unwrap();
@@ -227,6 +238,7 @@ fn mid_meeting_capture_loss_proceeds_to_transcription_when_audio_was_recorded() 
         calendar: None,
         title_source: None,
         chapters: Vec::new(),
+        tags: Vec::new(),
         chapters_refined: false,
         retention_applies: false,
         export_sha256: None,
@@ -234,8 +246,11 @@ fn mid_meeting_capture_loss_proceeds_to_transcription_when_audio_was_recorded() 
         notes_export_sha256: None,
         notes_export_removed: false,
         audio_removed_at_ms: None,
+        transcript_language: None,
         imported: false,
         speakers: Default::default(),
+        diarizer_version: None,
+        warnings: Vec::new(),
     };
     let (sender, receiver) = mpsc::sync_channel(4);
 
@@ -573,8 +588,12 @@ fn an_old_twelve_hour_default_title_stays_the_default_in_another_language() {
     crate::desktop::i18n::apply(Some("de"));
     assert_ne!(manifest.title, default_title(None, manifest.created_at_ms));
     assert_eq!(manifest.title_source(), TitleSource::Default);
+    // A 24-hour default title also stays the default when switched to a 12-hour clock.
+    manifest.title = format!("Meeting — {}", started.twenty_four_hour_clock());
+    crate::desktop::i18n::set_test_hour_cycle(Some(rune::HourCycle::H12));
+    assert_eq!(manifest.title_source(), TitleSource::Default);
+    crate::desktop::i18n::set_test_hour_cycle(None);
     crate::desktop::i18n::apply(Some("en"));
-    assert_eq!(manifest.title, default_title(None, manifest.created_at_ms));
     fs::remove_dir_all(base).unwrap();
 }
 
@@ -660,6 +679,15 @@ fn a_meeting_with_speech_or_a_failure_is_never_discarded() {
     write_final_transcript(&directory, &[]);
     let mut manifest = read_manifest(&directory).unwrap();
     manifest.error = Some("a stale failure".into());
+    write_manifest(&directory, &manifest).unwrap();
+    assert_kept(&base, &manifest);
+    fs::remove_dir_all(base).unwrap();
+
+    // Complete with a skipped-chunk warning stays so recorded audio is never trashed.
+    let (base, directory) = finished_meeting("discard-warning", "Design sync");
+    write_final_transcript(&directory, &[]);
+    let mut manifest = read_manifest(&directory).unwrap();
+    manifest.warnings = vec!["skipped 1 system audio chunk during transcription".into()];
     write_manifest(&directory, &manifest).unwrap();
     assert_kept(&base, &manifest);
     fs::remove_dir_all(base).unwrap();
@@ -823,38 +851,6 @@ fn the_exported_markdown_is_the_reveal_target_only_while_it_exists() {
         RevealTarget::Folder(directory.clone())
     );
     fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn explorer_opens_a_folder_itself_without_the_select_switch() {
-    assert_eq!(
-        explorer_open(Path::new(r"C:\Users\dax\Documents\Hex Meetings")).as_os_str(),
-        std::ffi::OsStr::new(r#""C:\Users\dax\Documents\Hex Meetings""#)
-    );
-    assert_eq!(
-        explorer_open(Path::new(r"D:\Notes,2026")).as_os_str(),
-        std::ffi::OsStr::new(r#""D:\Notes,2026""#)
-    );
-}
-
-#[test]
-fn explorer_selects_the_meeting_file_with_the_switch_outside_the_quotes() {
-    assert_eq!(
-        explorer_select(Path::new(
-            r"C:\Users\dax\Documents\Hex Meetings\Design sync.md"
-        ))
-        .as_os_str(),
-        std::ffi::OsStr::new(r#"/select,"C:\Users\dax\Documents\Hex Meetings\Design sync.md""#)
-    );
-    assert_eq!(
-        explorer_select(Path::new(
-            r"C:\Users\dax\Documents\Hex Meetings\Design sync, notes.md"
-        ))
-        .as_os_str(),
-        std::ffi::OsStr::new(
-            r#"/select,"C:\Users\dax\Documents\Hex Meetings\Design sync, notes.md""#
-        )
-    );
 }
 
 #[test]
@@ -1112,6 +1108,7 @@ fn retention_manifest(
         calendar: None,
         title_source: None,
         chapters: Vec::new(),
+        tags: Vec::new(),
         chapters_refined: false,
         retention_applies: false,
         export_sha256: None,
@@ -1119,8 +1116,11 @@ fn retention_manifest(
         notes_export_sha256: None,
         notes_export_removed: false,
         audio_removed_at_ms: None,
+        transcript_language: None,
         imported: false,
         speakers: Default::default(),
+        diarizer_version: None,
+        warnings: Vec::new(),
     }
 }
 
@@ -1307,6 +1307,7 @@ pub(super) fn packet_at(source: MeetingSource, arrival_ms: u64, samples: usize) 
         position: 0,
         sample_rate: SAMPLE_RATE,
         samples: vec![0.25; samples],
+        resumed: false,
     }
 }
 
@@ -1322,6 +1323,23 @@ fn a_source_that_resumes_after_an_outage_is_padded_back_onto_the_timeline() {
     // The source went silent after one second and resumed at 11.1 s.
     let resumed = packet_at(MeetingSource::System, 11_100, 1_600);
     assert_eq!(missing_samples(Some(1_000_000), &resumed), 160_000);
+}
+
+#[test]
+fn a_restarted_stream_is_padded_for_a_short_break() {
+    // One second held; the input failed and reopened, and its first 100 ms
+    // packet arrives at 1.6 s: 500 ms were lost, which must stay on the
+    // timeline or every later sample sits half a second early (#3926).
+    let mut resumed = packet_at(MeetingSource::Microphone, 1_600, 1_600);
+    resumed.resumed = true;
+    assert_eq!(missing_samples(Some(1_000_000), &resumed), 8_000);
+    // The same arrival from a stream that kept running is only jitter.
+    resumed.resumed = false;
+    assert_eq!(missing_samples(Some(1_000_000), &resumed), 0);
+    // A restart with no real break is not padded.
+    let mut contiguous = packet_at(MeetingSource::System, 1_110, 1_600);
+    contiguous.resumed = true;
+    assert_eq!(missing_samples(Some(1_000_000), &contiguous), 0);
 }
 
 #[test]

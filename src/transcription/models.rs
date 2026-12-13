@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use super::artifacts::{PARAKEET_V3_LANGUAGES, QWEN_LANGUAGES};
 pub use super::custom_models::CustomModelId;
 pub use super::definitions::{
-    AUTO_LANGUAGE, GgufArtifact, MODELS, ModelDefinition, ModelRef, ModelRuntime, TinyAsrArtifact,
-    TinyAsrFile, VocabularyUse,
+    AUTO_LANGUAGE, AutoLanguages, GgufArtifact, MODELS, ModelDefinition, ModelRef, ModelRuntime,
+    TinyAsrArtifact, TinyAsrFile, VocabularyUse,
 };
 pub use super::languages::{LANGUAGES, language_name, menu_order};
 pub(crate) use super::model_benchmarks::most_accurate_is_comparable;
@@ -232,6 +232,14 @@ pub fn definition(id: TranscriptionModelId) -> ModelRef {
             .find(|model| model.id == id)
             .expect("every transcription model id has a definition"),
     )
+}
+
+/// The hint `model` runs with in `language`: `None` for Auto, or for a model
+/// that hears the language itself.
+pub fn language_hint(model: TranscriptionModelId, language: &str) -> Option<String> {
+    definition(model)
+        .runtime_language_hint(language)
+        .map(str::to_string)
 }
 
 /// Every catalog model, then the imports while their Labs toggle is on.
@@ -642,6 +650,17 @@ pub fn remove_installed(model: &ModelDefinition) -> Result<()> {
 }
 
 pub(crate) fn remove_installed_at(path: &Path) -> Result<()> {
+    remove_installed_at_with(path, crate::meeting::move_to_trash)
+}
+
+/// `remove_installed_at` with the Trash handed in, so a test reads every file
+/// it would have moved. A model's weights, its verification receipt, and a
+/// half-finished download all go to the Trash, never `rm`: a model deleted by
+/// mistake comes back out of the Trash, as a meeting's folder does.
+pub(crate) fn remove_installed_at_with(
+    path: &Path,
+    mut move_to_trash: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     let directory = path.parent().expect("model directory");
     if !directory.is_dir() {
         return Ok(());
@@ -660,16 +679,17 @@ pub(crate) fn remove_installed_at(path: &Path) -> Result<()> {
         verification_receipt_path(path),
         path.with_extension("gguf.partial"),
     ] {
-        let removed = match fs::remove_file(&file) {
-            Err(error) if is_mapped(&error) => set_aside(&file),
-            removed => removed,
-        };
-        match removed {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).wrap_err_with(|| format!("could not delete {}", file.display()));
+        if !file.exists() {
+            continue;
+        }
+        if let Err(error) = move_to_trash(&file) {
+            // Windows refuses to move a file another view still maps, and
+            // transcribe.cpp maps the loaded weights; setting it aside lets
+            // the next launch finish the job.
+            if cfg!(windows) && set_aside(&file).is_ok() {
+                continue;
             }
+            return Err(error).wrap_err_with(|| format!("could not delete {}", file.display()));
         }
     }
     sync_directory(directory)?;
@@ -2401,6 +2421,44 @@ mod tests {
         assert!(artifacts.iter().all(|artifact| !artifact.exists()));
         remove_installed_at(&path).unwrap();
         remove_installed_at(&directory.join("missing").join("fixture.gguf")).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Deleting a model moves its weights, its receipt, and a half-finished
+    /// download to the Trash, so a model deleted by mistake comes back out of
+    /// it; nothing is `rm`ed.
+    #[test]
+    fn removing_a_model_moves_its_artifacts_to_the_trash() {
+        let directory = std::env::temp_dir().join(format!(
+            "hex-trash-model-{}-{}",
+            std::process::id(),
+            NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("fixture.gguf");
+        let artifacts = [
+            path.clone(),
+            verification_receipt_path(&path),
+            path.with_extension("gguf.partial"),
+        ];
+        for artifact in &artifacts {
+            fs::write(artifact, b"model").unwrap();
+        }
+        let mut trashed = Vec::new();
+        remove_installed_at_with(&path, |file| {
+            trashed.push(file.to_path_buf());
+            fs::remove_file(file)?;
+            Ok(())
+        })
+        .unwrap();
+        for artifact in &artifacts {
+            assert!(
+                trashed.contains(artifact),
+                "{} was not trashed",
+                artifact.display()
+            );
+            assert!(!artifact.exists(), "{} still exists", artifact.display());
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

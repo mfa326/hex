@@ -56,7 +56,11 @@ impl LocalMeetings {
             MeetingRequest::Summarize(id) => {
                 crate::meeting::runtime::request(Controller::Summarize(id))
             }
+            MeetingRequest::Retranscribe(request) => crate::meeting::retranscribe::perform(request),
             MeetingRequest::Rename { id, title } => crate::meeting::rename(&id, &title)
+                .map(|_| ())
+                .map_err(failed),
+            MeetingRequest::SetTags { id, tags } => crate::meeting::tags::set_tags(&id, &tags)
                 .map(|_| ())
                 .map_err(failed),
             MeetingRequest::Trash(id) => crate::meeting::trash(&id).map_err(failed),
@@ -280,9 +284,12 @@ fn pane_meeting_with(
     use crate::meeting::MeetingStatus;
     let manifest = &meeting.manifest;
     let folder = root.join(&meeting.id);
+    let again = crate::meeting::retranscribe::progress(&meeting.id);
+    let start_ms = meeting.start_ms();
     Meeting {
         id: meeting.id.clone(),
         title: meeting.title(),
+        title_source: manifest.title_source(),
         status: match meeting.status {
             MeetingStatus::Starting => Status::Starting,
             MeetingStatus::Recording => Status::Recording,
@@ -291,19 +298,30 @@ fn pane_meeting_with(
             MeetingStatus::Interrupted => Status::Interrupted,
             MeetingStatus::Failed => Status::Failed,
         },
-        day: crate::meeting::day_label(meeting.start_ms(), now_ms),
-        clock: crate::meeting::clock(meeting.start_ms()),
+        day: crate::meeting::day_label(start_ms, now_ms),
+        clock: crate::meeting::clock(start_ms),
+        twelve_hour_clock: crate::meeting::twelve_hour_clock(start_ms),
+        twenty_four_hour_clock: crate::meeting::twenty_four_hour_clock(start_ms),
         duration_ms: meeting.duration_ms(now_ms),
         app: manifest.app.clone(),
+        tags: manifest.tags.clone(),
         summary: manifest
             .notes
             .as_ref()
             .map(|notes| notes.summary.clone())
             .filter(|summary| !summary.is_empty()),
-        notes_running: crate::meeting::notes_in_progress(&meeting.id),
+        // Transcribing again holds the notes claim; it shows as its own row.
+        notes_running: !matches!(
+            again,
+            Some(crate::meeting::retranscribe::Progress::Running { .. })
+        ) && crate::meeting::notes_in_progress(&meeting.id),
+        again,
+        has_previous: crate::meeting::retranscribe::has_previous(&folder),
         reveal: crate::meeting::RevealTarget::for_meeting(manifest, &folder),
         folder,
         error: manifest.error.clone(),
+        has_saved_audio: manifest.audio_removed_at_ms.is_none()
+            && (manifest.system.samples > 0 || manifest.microphone.samples > 0),
         export_error: manifest.export_error.clone(),
         notes_error: manifest.notes_error.clone(),
         live_error: manifest.live_transcription_error.clone(),
@@ -349,9 +367,11 @@ fn turns(entries: &[crate::meeting::TranscriptEntry], labels: crate::meeting::La
                 covered.push(crate::meeting::TranscriptEntryKey::of(entry));
                 cursor += 1;
             }
+            let label = labels.of(&turn);
             Turn {
                 mine: turn.source == crate::meeting::MeetingSource::Microphone,
-                name: labels.of(&turn).name().cloned(),
+                name: label.name().cloned(),
+                voice: label.voice().cloned(),
                 start_ms: turn.start_ms,
                 text: turn.text,
                 pause_before_ms,
@@ -367,10 +387,17 @@ pub(crate) fn meeting_settings_saved(ui: &mut Ui) {
 }
 
 /// A meeting recording could not start or finish; the Meetings pane says why.
-pub(crate) fn meeting_failed(ui: &mut Ui, error: String) {
+pub(crate) fn meeting_failed(
+    ui: &mut Ui,
+    kind: super::meetings::MeetingFailureKind,
+    error: String,
+) {
     ui.meetings.start_pending = false;
     ui.meetings.stop_pending = false;
-    ui.meetings.runtime_error = Some(error);
+    ui.meetings.runtime_error = Some(super::meetings::RuntimeError {
+        kind,
+        message: error,
+    });
 }
 
 /// Transcript lines could not be deleted; the Meetings pane says why.
@@ -434,9 +461,12 @@ mod tests {
         let turns = turns(&entries, crate::meeting::Labels::by_track(&speakers));
         let shown = turns
             .iter()
-            .map(|turn| (turn.speaker(false), turn.entries.len()))
+            .map(|turn| (turn.speaker(false).into_owned(), turn.entries.len()))
             .collect::<Vec<_>>();
-        assert_eq!(shown, [("Priya Nair", 2), ("Them", 1)]);
+        assert_eq!(
+            shown,
+            [("Priya Nair".to_owned(), 2), ("Them".to_owned(), 1)]
+        );
         assert_eq!(turns[0].name, Some(name));
         assert_eq!(turns[1].name, None);
     }

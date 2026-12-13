@@ -18,7 +18,7 @@ class SymbolPagesTest {
         KeyboardPage(language, symbols = false, more = false, shifted = false, locked = false, enter = EnterKey(null, 0))
 
     /** Every currency Labs › Keyboard › Local currency can put in $'s place, read as it reads them. */
-    private val currencies = listOf("GBP", "EUR", "JPY", "CNY", "INR", "PHP", "KRW", "RUB", "UAH", "USD", "CHF")
+    private val currencies = listOf("GBP", "EUR", "JPY", "CNY", "INR", "PHP", "KRW", "RUB", "UAH", "TRY", "USD", "CHF")
         .map { LocalCurrency.symbol(it) }
 
     /** What the letters page types beside its letters: the digits and accents their holds offer, the
@@ -66,8 +66,10 @@ class SymbolPagesTest {
 
     @Test fun everyPrintableAsciiCharacterTypesOnEveryLayout() {
         for (language in Spoken.entries) for (currency in currencies) {
-            // ЙЦУКЕН draws no Latin letters, as Gboard's and iPhone's Russian don't: they are a layout switch away.
-            val ascii = ('!'..'~').filter { language != Spoken.Russian || !it.isLetter() }
+            // ЙЦУКЕН and العربية draw no Latin letters, as Gboard's and iPhone's Russian and Arabic don't: they are
+            // a layout switch away. Every other character is reachable, العربية's ١ to ٠ holding their Latin digits.
+            val latin = language != Spoken.Russian && language != Spoken.Arabic
+            val ascii = ('!'..'~').filter { !it.isLetter() || latin }
             val typed = LinkedHashSet<Char>()
             typed += letters(language)
             typed += symbols(page(language, more = false, currency = currency))
@@ -92,7 +94,7 @@ class SymbolPagesTest {
     @Test fun aLocalCurrencyKeepsEveryMoneyKeyOnTheTwoPages() {
         // The =< money row always has four keys, and £, ¢, € and $ are always drawn on one of the pages; ¥
         // is the one a currency with no slot of its own takes, and $ keeps it in its holds.
-        for (code in listOf("GBP", "EUR", "JPY", "CNY", "INR", "PHP", "KRW", "RUB", "UAH", "USD", "CHF")) {
+        for (code in listOf("GBP", "EUR", "JPY", "CNY", "INR", "PHP", "KRW", "RUB", "UAH", "TRY", "USD", "CHF")) {
             val currency = LocalCurrency.symbol(code)
             val keys = drawnKeys(currency)
             val undrawn = "£¢€$".filter { it !in keys }

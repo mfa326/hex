@@ -107,12 +107,55 @@ fn a_retired_yearly_stats_key_never_returns_to_the_file() {
 }
 
 #[test]
+fn an_old_lab_key_beside_its_new_name_keeps_every_lab() {
+    let file = SettingsFile::new(
+        br#"{"labs":{"cohere_spellings":false,"vocabulary_spellings":true,"live_text":true}}"#,
+    );
+    let (settings, issue) = AppSettings::load_checked_from(&file.path).unwrap();
+    assert!(issue.is_none());
+    assert!(settings.labs.vocabulary_spellings, "the current key wins");
+    assert!(
+        settings.labs.live_text,
+        "other labs keep their saved values"
+    );
+    let mut changed = settings.clone();
+    changed.sound_effect_volume = 0.37;
+    settings
+        .update_at(&changed, &file.path, Policy::default())
+        .unwrap();
+    assert!(file.backups().is_empty(), "nothing was unreadable");
+    let saved: Value = serde_json::from_slice(&fs::read(&file.path).unwrap()).unwrap();
+    assert!(saved["labs"].get("cohere_spellings").is_none(), "{saved}");
+    assert_eq!(saved["labs"]["vocabulary_spellings"], json!(true));
+}
+
+#[test]
+fn an_old_lab_key_alone_is_saved_under_its_new_name() {
+    let file = SettingsFile::new(br#"{"labs":{"cohere_spellings":true}}"#);
+    let settings = AppSettings::load_from(&file.path).unwrap();
+    assert!(settings.labs.vocabulary_spellings);
+    let mut changed = settings.clone();
+    changed.sound_effect_volume = 0.37;
+    settings
+        .update_at(&changed, &file.path, Policy::default())
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&file.path).unwrap()).unwrap();
+    assert!(saved["labs"].get("cohere_spellings").is_none(), "{saved}");
+    assert_eq!(saved["labs"]["vocabulary_spellings"], json!(true));
+}
+
+#[test]
 fn a_retired_playground_switch_loads_cleanly_without_backup() {
     for raw in [
         br#"{"labs":{"playground":true}}"#.as_slice(),
         br#"{"labs":{"playground":false}}"#.as_slice(),
         br#"{"labs":{"cleanup_tagger":true,"cleanup_tagger_v2":false,"screen_vocabulary":false,"learn_from_corrections":true}}"#.as_slice(),
         br#"{"labs":{"live_chapters":false,"meeting_import":true,"transcript_edits":false,"meeting_speaker_names":false}}"#.as_slice(),
+        br#"{"labs":{"failure_notices":false,"confirm_long_cancels":true,"meeting_indicator_display":true,"calendar_bulk_select":false}}"#.as_slice(),
+        br#"{"labs":{"paste_last_picker":true,"keep_cancelled_words":false}}"#.as_slice(),
+        br#"{"labs":{"paste_last_picker":false}}"#.as_slice(),
+        // A development build's switch that never shipped.
+        br#"{"labs":{"clean_up_on_auto":true}}"#.as_slice(),
     ] {
         let file = SettingsFile::new(raw);
         let (settings, issue) = AppSettings::load_checked_from(&file.path).unwrap();
@@ -708,6 +751,42 @@ fn an_empty_signature_stays_empty_and_appends_nothing() {
     assert_eq!(
         crate::dictation::signature::append("we ship friday", &settings.labs.signature_text, true),
         None
+    );
+}
+
+#[test]
+fn a_settings_file_without_the_same_line_option_keeps_the_signature_on_its_own_line() {
+    let (settings, repaired) =
+        decode_value(&mut json!({"labs": {"signature": true, "signature_text": "x"}}));
+    assert!(!repaired);
+    assert!(settings.labs.signature);
+    assert!(!settings.labs.signature_same_line);
+    assert_eq!(
+        crate::dictation::signature::append_with(
+            "see you soon",
+            &settings.labs.signature_text,
+            true,
+            settings.labs.signature_same_line,
+        ),
+        Some("see you soon\nx".to_owned())
+    );
+}
+
+#[test]
+fn a_saved_same_line_option_loads() {
+    let (settings, repaired) = decode_value(
+        &mut json!({"labs": {"signature": true, "signature_text": "x", "signature_same_line": true}}),
+    );
+    assert!(!repaired);
+    assert!(settings.labs.signature_same_line);
+    assert_eq!(
+        crate::dictation::signature::append_with(
+            "see you soon",
+            &settings.labs.signature_text,
+            true,
+            settings.labs.signature_same_line,
+        ),
+        Some("see you soon x".to_owned())
     );
 }
 

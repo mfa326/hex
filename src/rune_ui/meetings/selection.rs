@@ -259,7 +259,7 @@ pub(super) fn turn_row(p: Paint, index: usize, turn: &Turn, imported: bool, sele
         .key(format!("select-turn{index}"))
         .role("checkbox")
         // This row has always been named by track, an import's included.
-        .label(turn.speaker(false))
+        .label(turn.speaker(false).as_ref())
         .description(turn.text.clone())
         .checked(selected)
         .gap(8.0)
@@ -285,7 +285,7 @@ pub(super) fn turn_row(p: Paint, index: usize, turn: &Turn, imported: bool, sele
             ui.meetings.selection.toggle(&down);
         }
     })
-    .on_press_tx(move |ui: &mut Ui, _: &mut Tx| {
+    .on_press(move |ui: &mut Ui| {
         if ui.meetings.selection.pressed.take().as_ref() == Some(&release) {
             return;
         }

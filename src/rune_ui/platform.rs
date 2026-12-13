@@ -86,6 +86,9 @@ pub(super) struct Capabilities {
     /// Labs › AirPods direct microphone: direct Linux Bluetooth L2CAP/DoAP
     /// dictation capture without switching A2DP into hands-free call audio.
     pub(super) airpods_direct_capture: bool,
+    /// Hex links its own `hex` onto PATH: General's Control with an agent
+    /// installs the link and its sheet has a Command-line tool row (macOS).
+    pub(super) cli_link: bool,
 }
 
 impl Capabilities {
@@ -111,6 +114,7 @@ impl Capabilities {
         meeting_speaker_names: false,
         meeting_import: false,
         airpods_direct_capture: true,
+        cli_link: false,
     };
 
     pub(super) const MACOS: Self = Self {
@@ -135,6 +139,7 @@ impl Capabilities {
         meeting_speaker_names: true,
         meeting_import: true,
         airpods_direct_capture: false,
+        cli_link: true,
     };
 
     pub(super) const WINDOWS: Self = Self {
@@ -159,6 +164,7 @@ impl Capabilities {
         meeting_speaker_names: true,
         meeting_import: false,
         airpods_direct_capture: false,
+        cli_link: false,
     };
 
     /// This OS's capabilities, with the rows its window host decides.
@@ -360,6 +366,9 @@ pub(super) struct PlatformState {
     /// typing can't work here (GNOME, KDE): its card says so. Fixtures keep
     /// it false.
     pub(super) live_typing_unsupported: bool,
+    /// This Wayland compositor offers `xx-hotkey-v1`, so Labs › Compositor
+    /// shortcuts can bind there (Hyprland 0.57+). Fixtures keep it false.
+    pub(super) compositor_hotkeys: bool,
     /// A scene's state: [`Self::setup_status`] reports `permissions` on
     /// every OS rather than asking this computer.
     preview: bool,
@@ -470,6 +479,7 @@ impl PlatformState {
             paste: None,
             clipboard_unrestorable: false,
             live_typing_unsupported: false,
+            compositor_hotkeys: false,
             preview: false,
             developer: false,
             accessibility_renamed: false,
@@ -502,15 +512,11 @@ impl PlatformState {
     /// Adopts what the window host's login item reported: `None` where the
     /// host has no such row (it stays unavailable), an error beside the last
     /// known state.
-    pub(super) fn set_login_item(&mut self, result: Option<Result<bool, String>>) {
+    pub(super) fn set_login_item(&mut self, result: Option<Result<LoginItemStatus, String>>) {
         match result {
             None => {}
-            Some(Ok(enabled)) => {
-                self.login_item = Some(if enabled {
-                    LoginItemStatus::Enabled
-                } else {
-                    LoginItemStatus::Disabled
-                });
+            Some(Ok(status)) => {
+                self.login_item = Some(status);
                 self.login_item_error = None;
             }
             Some(Err(error)) => {
@@ -678,8 +684,15 @@ pub(super) enum MeetingRequest {
         id: String,
         title: String,
     },
+    /// Replace a finished meeting's tags (Labs › Meeting tags).
+    SetTags {
+        id: String,
+        tags: Vec<String>,
+    },
     Trash(String),
     Summarize(String),
+    /// Labs › Transcribe meetings again: start, cancel, restore, or dismiss.
+    Retranscribe(crate::meeting::retranscribe::Request),
     Reveal(crate::meeting::RevealTarget),
     RevealFolder,
     ChooseFolder,
@@ -693,6 +706,7 @@ pub(super) enum PlatformRequest {
     SystemAudio,
     SetLaunchAtLogin(bool),
     OpenLoginItemSettings,
+    RefreshLoginItem,
     InstallHexMicrophone,
     UninstallHexMicrophone,
     Meeting(MeetingRequest),
@@ -829,6 +843,10 @@ impl PlatformHost {
                     )
                     .map_err(|error| format!("{error:#}"))?;
                 }
+                if request == PlatformRequest::OpenLoginItemSettings {
+                    crate::desktop::opencode_catalog::open_url("ms-settings:startupapps")
+                        .map_err(|error| format!("{error:#}"))?;
+                }
                 if let PlatformRequest::Scrawl(request) = request {
                     scrawl_request(request);
                 }
@@ -874,6 +892,20 @@ impl PlatformHost {
 
     pub(super) fn is_fixture(&self) -> bool {
         matches!(self, Self::Fixture(_))
+    }
+
+    /// Re-reads Launch at login from the OS (non-blocking worker refresh on
+    /// macOS, direct registry/autostart read on Windows and Linux). Fixtures
+    /// keep their scripted state untouched.
+    pub(super) fn refresh_login_item(&mut self, state: &mut PlatformState) {
+        match self {
+            Self::Local(_) => state.set_login_item(super::host::launch_at_login()),
+            Self::Native(host) => {
+                state.login_item_checking = true;
+                let _ = host.send(PlatformRequest::RefreshLoginItem);
+            }
+            Self::Fixture(_) => {}
+        }
     }
 }
 
@@ -1012,12 +1044,18 @@ const DIFFERENCES: &[(&str, Difference)] = &[
             "direct userspace Bluetooth L2CAP/DoAP capture uses Linux AF_BLUETOOTH sockets and BlueZ; macOS negotiates high-quality AirPods capture in CoreAudio",
         ),
     ),
+    (
+        "cli_link",
+        Difference::OsPattern(
+            "hex stays inside Hex.app on macOS; the Linux and Windows installers put it on PATH",
+        ),
+    ),
 ];
 
 impl Capabilities {
     /// Every capability by name. Destructuring makes a new capability a
     /// compile error here until it is named.
-    pub(super) fn fields(self) -> [(&'static str, bool); 20] {
+    pub(super) fn fields(self) -> [(&'static str, bool); 21] {
         let Self {
             os: _,
             meetings,
@@ -1040,6 +1078,7 @@ impl Capabilities {
             meeting_speaker_names,
             meeting_import,
             airpods_direct_capture,
+            cli_link,
         } = self;
         [
             ("meetings", meetings),
@@ -1062,6 +1101,7 @@ impl Capabilities {
             ("meeting_speaker_names", meeting_speaker_names),
             ("meeting_import", meeting_import),
             ("airpods_direct_capture", airpods_direct_capture),
+            ("cli_link", cli_link),
         ]
     }
 }

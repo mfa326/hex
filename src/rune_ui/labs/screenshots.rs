@@ -289,9 +289,10 @@ fn clear_record_shortcut(p: Paint) -> El {
 }
 
 /// How a recording is made: at one pixel a point, its largest size, its
-/// frame rate, and its quality. Each applies from the next recording.
+/// frame rate, its codec, and its quality. Each applies from the next
+/// recording.
 fn recording(ui: &Ui, p: Paint) -> El {
-    use crate::app_settings::{MaxResolution, RecordingQuality};
+    use crate::app_settings::{MaxResolution, RecordingCodec, RecordingQuality};
     let s = &ui.settings.screenshots;
     let one_x = Switch::new(s.scale_to_1x)
         .control_size(ControlSize::Mini)
@@ -317,7 +318,7 @@ fn recording(ui: &Ui, p: Paint) -> El {
         &rune_theme_opencode::icons::CHEVRON_GRABBER_VERTICAL,
         |_: &mut Ui| {},
     )
-    .on_press_tx(move |_: &mut Ui, tx| {
+    .on_press(move |_: &mut Ui, tx: &mut rune::Tx| {
         let menu = rune::PopupMenu::picker(sizes.clone(), chosen.id());
         tx.popup_menu(menu, "max-resolution-control", |ui: &mut Ui, picked, _| {
             if let Some(size) = MaxResolution::ALL
@@ -337,6 +338,11 @@ fn recording(ui: &Ui, p: Paint) -> El {
     let quality = RecordingQuality::ALL
         .iter()
         .position(|quality| *quality == s.quality)
+        .unwrap_or(0);
+    let codecs = RecordingCodec::ALL.map(RecordingCodec::name);
+    let codec = RecordingCodec::ALL
+        .iter()
+        .position(|codec| *codec == s.record_codec)
         .unwrap_or(0);
     col()
         .key("recording")
@@ -363,6 +369,15 @@ fn recording(ui: &Ui, p: Paint) -> El {
                     settings.screenshots.frame_rate =
                         crate::app_settings::SCREENSHOT_FRAME_RATES[index];
                 });
+            }),
+        ))
+        .child(fact(
+            p,
+            "codec",
+            tr("Codec"),
+            segmented(p, "codec", &codecs, codec, |ui, index| {
+                let codec = RecordingCodec::ALL[index];
+                ui.update(|settings| settings.screenshots.record_codec = codec);
             }),
         ))
         .child(fact(

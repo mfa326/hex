@@ -83,6 +83,7 @@ impl PendingContext {
             .and_then(browser_url);
         ContextSnapshot {
             transcription_model: None,
+            heard_language: None,
             application: self.application,
             browser_url,
             window_title: None,
@@ -90,6 +91,7 @@ impl PendingContext {
             screen_terms: Vec::new(),
             caret_text: None,
             bundle_name: None,
+            mode: None,
         }
     }
 }

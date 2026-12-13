@@ -612,8 +612,14 @@ impl CapsuleState {
             return;
         }
         let now = self.now;
+        let keys = self.flow.keys();
         let actions = self.flow.hover(on, now);
         self.dispatch(actions);
+        // The pointer on the suggestions lets a key that types search with
+        // it: the tap's keys change before the next frame's sync.
+        if self.flow.keys() != keys {
+            take_keys(self);
+        }
         self.present(now);
         self.live.sync(&self.surface, now);
         tx.wake_after(Duration::ZERO);
@@ -1268,13 +1274,13 @@ impl Compositor<CapsuleState> for TraceFrames {
                 width: PANEL_W,
                 height: PANEL_H,
                 hz: 120.0,
-                scale: f.rt.env.scale,
+                scale: f.rt.env().scale,
             };
             if let Ok(trace) = rune_motion::MotionTrace::new(file, &header) {
-                f.rt.scene.set_trace(Some(trace.host("capsule")));
+                f.rt.set_trace(Some(trace.host("capsule")));
             }
         }
-        if f.rt.scene.trace_mut().is_some() {
+        if f.rt.tracing() {
             trace_channels(f.rt);
         }
     }

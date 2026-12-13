@@ -73,15 +73,21 @@ impl TinyAsrEngine {
     }
 
     pub(crate) fn transcript(&self, samples: &[f32]) -> Result<Transcript> {
+        self.transcript_in(samples, &self.language)
+    }
+
+    pub(crate) fn transcript_in(&self, samples: &[f32], language: &str) -> Result<Transcript> {
+        let language = match language {
+            "auto" | "" => &self.language,
+            "en" | "es" | "it" | "pt" => language,
+            _ => return Err(eyre!("TinyASR does not support {language}")),
+        };
         let mut transcript = Transcript::default();
         let mut texts = Vec::new();
         let mut words = Vec::new();
-        for piece in tinyasr::Transcription::new(
-            &self.models,
-            samples,
-            &[self.language.as_str()],
-            tinyasr::DEFAULT_BEAM,
-        ) {
+        for piece in
+            tinyasr::Transcription::new(&self.models, samples, &[language], tinyasr::DEFAULT_BEAM)
+        {
             if piece.is_empty() {
                 continue;
             }

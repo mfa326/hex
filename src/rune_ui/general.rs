@@ -32,6 +32,7 @@ use crate::transcription::models as transcription_models;
 
 pub(in crate::rune_ui) mod chinese;
 mod model_switch;
+pub(in crate::rune_ui) mod my_languages;
 mod page;
 mod shortcuts;
 
@@ -59,8 +60,11 @@ pub(super) fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
             None,
         ));
         rows.push(super::shortcut_mode::row(ui, p).into());
-        // Toggle has a cancel shortcut; Hold has none.
-        if ui.settings.shortcut_mode == crate::dictation::ShortcutMode::Toggle {
+        // Toggle has a cancel shortcut; the other modes have one only while
+        // Labs › Cancel in any mode is on.
+        if ui.settings.shortcut_mode == crate::dictation::ShortcutMode::Toggle
+            || ui.settings.cancel_in_any_mode()
+        {
             let (_, cancel) = page::cancel_rows(ui, p);
             rows.extend(cancel);
         }
@@ -122,6 +126,7 @@ pub(super) fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
     }
     rows.push(language_row(ui, p, layer).into());
     rows.extend(chinese::rows(ui, p, layer));
+    rows.extend(my_languages::rows(ui, p, layer));
     let picker_button = value_button(
         p,
         "transcription-control",
@@ -748,12 +753,22 @@ pub(super) fn dictation(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> 
             layer,
         ));
     }
-    // Labs › Switch model with keyboard language: its mappings, while on.
+    // Labs › Switch model with keyboard language: its mappings, while on,
+    // under a row naming the lab, as Calendars heads the meetings under it.
     if ui.platform.caps.keyboard_model_switching {
         rows.push(folding(
             "input-source-mappings",
             if settings.keyboard_model_switching.enabled {
-                s::input_source_rows(ui, p, layer)
+                let mut mappings = vec![icon_row(
+                    p,
+                    "input-sources",
+                    &KEYBOARD,
+                    tr("Switch model with keyboard language"),
+                    None,
+                    el(),
+                )];
+                mappings.extend(s::input_source_rows(ui, p, layer));
+                mappings
             } else {
                 Vec::new()
             },
@@ -1352,7 +1367,7 @@ pub(super) fn quiet_select(
             }
         })
         .build(p.k, layer)
-        .on_press_tx(super::controls::revealing_press(
+        .on_press(super::controls::revealing_press(
             open,
             format!("{key}-content"),
             Some(format!("option{selected}")),

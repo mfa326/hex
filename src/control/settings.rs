@@ -173,6 +173,36 @@ fn unknown(name: &str) -> ControlError {
             "Import audio… in Meetings on macOS no longer needs a lab.",
         );
     }
+    if name == "labs.failure_notices" {
+        return ControlError::new(
+            "unknown-setting",
+            "Failure notices are always on now: a failed dictation says why beside the HUD.",
+        );
+    }
+    if name == "labs.confirm_long_cancels" {
+        return ControlError::new(
+            "unknown-setting",
+            "Confirm long cancels is always on now: after 5 seconds, cancelling a dictation takes two presses.",
+        );
+    }
+    if name == "labs.meeting_indicator_display" {
+        return ControlError::new(
+            "unknown-setting",
+            "Indicator on any display no longer needs a lab: a meeting capsule can be thrown to any display on macOS and Windows.",
+        );
+    }
+    if name == "labs.calendar_bulk_select" {
+        return ControlError::new(
+            "unknown-setting",
+            "Select all no longer needs a lab: it is in the Calendars menu in Meetings settings on macOS.",
+        );
+    }
+    if name == "labs.paste_last_picker" {
+        return ControlError::new(
+            "unknown-setting",
+            "The Paste Last picker is always on now on macOS: tap Paste Last for the newest item, or hold it to pick another.",
+        );
+    }
     if let Some((_, replacement)) = RETIRED.iter().find(|(retired, _)| *retired == name) {
         return ControlError::new(
             "unknown-setting",
@@ -585,7 +615,9 @@ fn parse(key: &Key, raw: &str, shortcuts: &ShortcutRules) -> Result<Value, Contr
     if key.optional && matches!(trimmed.to_ascii_lowercase().as_str(), "none" | "null" | "") {
         return Ok(Value::Null);
     }
-    if name == "microphone" && trimmed.eq_ignore_ascii_case("system-default") {
+    if matches!(name, "microphone" | "labs.backup_microphone_device")
+        && trimmed.eq_ignore_ascii_case("system-default")
+    {
         return Ok(Value::Null);
     }
     match key.kind {
@@ -654,6 +686,11 @@ fn parse(key: &Key, raw: &str, shortcuts: &ShortcutRules) -> Result<Value, Contr
                 return Err(invalid(name, "expected an absolute path"));
             }
             Ok(Value::String(path.to_string_lossy().into_owned()))
+        }
+        Kind::Json if name == "labs.auto_languages" => {
+            crate::transcription::auto_languages::parse_list(trimmed)
+                .map(Value::from)
+                .map_err(|why| invalid(name, &why))
         }
         Kind::Json if name == "labs.meeting_radar_terms" => {
             let terms = if trimmed.starts_with('[') {
@@ -2023,6 +2060,34 @@ mod tests {
             assert_eq!(
                 unavailable("extra_dictation_hotkeys").map(|error| error.code),
                 Some("unsupported")
+            );
+        }
+    }
+
+    #[test]
+    fn auto_languages_take_a_comma_or_json_list_of_known_codes() {
+        let change = apply(
+            &AppSettings::default(),
+            "labs.auto_languages",
+            "en, ES",
+            &rules(),
+        )
+        .unwrap();
+        assert_eq!(change.settings.labs.auto_languages, ["en", "es"]);
+        let change = apply(&change.settings, "labs.auto_languages", "[]", &rules()).unwrap();
+        assert!(change.settings.labs.auto_languages.is_empty());
+        for raw in ["en,klingon", "auto", "[1]"] {
+            assert_eq!(
+                apply(
+                    &AppSettings::default(),
+                    "labs.auto_languages",
+                    raw,
+                    &rules()
+                )
+                .unwrap_err()
+                .code,
+                "invalid-value",
+                "{raw}"
             );
         }
     }

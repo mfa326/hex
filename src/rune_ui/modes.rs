@@ -99,8 +99,10 @@ impl Editor {
             (&mut self.prompt, old.prompt, next.prompt),
             (&mut self.deadline, old.deadline, next.deadline),
         ] {
-            if (!keep_drafts || field.text == before.text) && field.text != after.text {
-                *field = after;
+            // Saves trim, so a trailing space just typed isn't a change; a
+            // real one keeps the field's focus.
+            if (!keep_drafts || field.text == before.text) && field.text.trim() != after.text {
+                field.replace_text(after.text.clone());
             }
         }
         let values = |rows: &[(TextEdit, TextEdit)]| {
@@ -1179,7 +1181,7 @@ fn choose_file_button(p: Paint) -> El {
 }
 
 pub(super) fn application_icon(key: impl Into<String>, icon: &rune::Pixels, size: f32) -> El {
-    el().key(key)
+    el().key(key.into())
         .size(size, size)
         .pixels_fit(icon, rune::SurfaceFit::Fit)
 }
@@ -1352,6 +1354,7 @@ fn processing(
                         .placeholder(tr("Describe how OpenCode should rewrite your dictation…"))
                         .rows(4)
                         .width(None)
+                        .return_inserts_newline(true)
                         .on_edit(|ui: &mut Ui| &mut ui.modes.editor.prompt)
                         .build(p.k)
                         .key("prompt"),
@@ -1367,8 +1370,7 @@ fn processing(
 // ---------------------------------------------------------------------------
 // Fixture
 
-/// Representative modes: a chat mode with corrections, rewriting, and
-/// transformations, and an empty one.
+/// Representative modes: a configured chat mode and an empty one.
 pub(super) fn fixture(ui: &mut Ui) {
     let mut chat = ui.settings.dictation_processing.default_mode.clone();
     chat.name = "Chat".into();
@@ -1424,8 +1426,7 @@ pub(super) fn fixture_catalog(ui: &mut Ui) {
         ),
         app("Zed", "/usr/share/applications/dev.zed.Zed.desktop"),
     ]);
-    // Stand-in icons, so renders never depend on the host's installed apps.
-    // Zed has none and keeps its monogram.
+    // Stand-in icons avoid host dependencies; Zed keeps its monogram.
     let cache = ui
         .modes
         .icon_cache
@@ -1531,6 +1532,23 @@ mod tests {
         assert_eq!(saved.post_processing.deadline_seconds, 17);
     }
 
+    /// A draft's save trims what it saves; the field keeps its focus and the
+    /// trailing space just typed.
+    #[test]
+    fn a_draft_save_keeps_the_typing_in_its_field() {
+        let mut ui = Ui::with(settings(), super::super::Service::Fixture(Vec::new()));
+        ui.modes.select_in(&ui.settings, Selection::Custom(1));
+        ui.modes.editor.name.text = "Second ".into();
+        ui.modes.editor.prompt.text = "Keep it ".into();
+        ui.modes.editor.prompt.focused = true;
+        assert!(ui.flush_drafts());
+        let saved = &ui.settings.dictation_processing.modes[1];
+        assert_eq!(saved.post_processing.prompt, "Keep it");
+        assert_eq!(ui.modes.editor.name.text, "Second ");
+        assert_eq!(ui.modes.editor.prompt.text, "Keep it ");
+        assert!(ui.modes.editor.prompt.focused);
+    }
+
     #[test]
     fn adding_a_correction_focuses_the_one_row_the_save_adopted() {
         let mut ui = Ui::with(settings(), super::super::Service::Fixture(Vec::new()));
@@ -1628,5 +1646,23 @@ mod tests {
         assert!(!reorder_transformation(&mut transformations, "one", 0));
         assert!(!reorder_transformation(&mut transformations, "missing", 1));
         assert_eq!(transformations, ["one", "two"]);
+    }
+
+    #[test]
+    fn return_inserts_newline_in_mode_instructions() {
+        let mut rt = super::super::accessibility_tests::runtime("modes");
+        rt.update(|ui, _| {
+            ui.modes.editor.prompt = TextEdit::new("First paragraph");
+            ui.modes.editor.prompt.focused = true;
+        });
+        rt.settle_all();
+        rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods::default(),
+        });
+        rt.settle_all();
+        rt.frame(0.0);
+        assert_eq!(rt.state.modes.editor.prompt.text, "First paragraph\n");
     }
 }

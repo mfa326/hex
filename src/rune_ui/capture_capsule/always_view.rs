@@ -1,6 +1,6 @@
 //! The inline `Always…` rule configurator hanging right under the `Sent to …`
 //! capsule: lets the user scope the rule (subpath vs whole site, terminal
-//! working folder, or non-general app) and choose whether it targets this
+//! working folder, or app) and choose whether it targets this
 //! specific session or the project's newest session, then save it or jump
 //! straight to Hex's `Auto-send rules` sheet.
 
@@ -95,7 +95,7 @@ fn option(
         .label(format!("{name} · {detail}"))
         .checked(on)
         .hit()
-        .on_press_tx(press(id))
+        .on_press(press(id))
         .child(rune::icon(glyph, 16.0).color(if on { p.text() } else { p.muted() }))
         .child(
             col()
@@ -241,7 +241,7 @@ pub(super) fn always_view(p: Paint, config: &AlwaysConfig, x: f32, w: f32, reduc
                 .role("button")
                 .label(tr("All rules…"))
                 .hit()
-                .on_press_tx(press(Id::OpenRules))
+                .on_press(press(Id::OpenRules))
                 .child(text(tr("All rules…")).font(medium()).color(p.muted())),
         )
         .child(el().grow(1.0))
@@ -257,7 +257,7 @@ pub(super) fn always_view(p: Paint, config: &AlwaysConfig, x: f32, w: f32, reduc
                 .role("button")
                 .label(save_label)
                 .hit()
-                .on_press_tx(press(Id::AlwaysSave))
+                .on_press(press(Id::AlwaysSave))
                 .child(text(save_label).font(medium()).color(c.text_contrast)),
         );
     let line = el()
