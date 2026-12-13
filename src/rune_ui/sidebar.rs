@@ -174,6 +174,10 @@ const SIDEBAR_TOP: f32 = if cfg!(target_os = "macos") {
     20.0
 };
 
+/// Where the close button's top-left sits, in points from the window's
+/// top-left (macOS). AppKit's own (9, 9) crowds the window's corner.
+pub(super) const TRAFFIC_LIGHTS: (f32, f32) = (14.0, 14.0);
+
 /// Sidebar rows follow OpenCode Desktop's settings navigation: 28 pt rows
 /// with a 4 pt gap, so each row's highlight stays its own.
 pub(super) const NAV_ROW_HEIGHT: f32 = METRICS.row_h_compact;
@@ -638,19 +642,9 @@ fn nav_slot(p: Paint, pane: Pane, on: bool, above: f32, below: f32) -> El {
         .pt(above)
         .pb(below)
         .hover_group()
-        .on_drag(move |ui: &mut Ui, d: &mut rune::Drag, tx: &mut Tx| {
-            select_on_down(ui, d, tx, pane)
-        })
-        .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.select_pane(pane, tx))
+        .press_on_down()
+        .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.select_pane(pane, tx))
         .child(nav_item(p, pane, on))
-}
-
-/// Switch on pointer down, like a native sidebar; the press keeps keyboard
-/// activation.
-fn select_on_down(ui: &mut Ui, d: &mut rune::Drag, tx: &mut Tx, pane: Pane) {
-    if d.phase == rune::Phase::Down {
-        ui.select_pane(pane, tx);
-    }
 }
 
 fn nav_item(p: Paint, pane: Pane, on: bool) -> El {
@@ -666,10 +660,8 @@ fn nav_item(p: Paint, pane: Pane, on: bool) -> El {
         .center_y()
         .radius(p.k.radius.sm)
         .press(c.pressed)
-        .on_drag(move |ui: &mut Ui, d: &mut rune::Drag, tx: &mut Tx| {
-            select_on_down(ui, d, tx, pane)
-        })
-        .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.select_pane(pane, tx))
+        .press_on_down()
+        .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.select_pane(pane, tx))
         // The slot's hover, drawn on the item.
         .child(
             el().key("hover")

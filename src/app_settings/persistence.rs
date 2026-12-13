@@ -104,6 +104,7 @@ impl AppSettings {
     /// The saved Speech engine (`transcription_device`), read without
     /// loading, normalizing, or writing anything else, for a command that
     /// never loads settings (`hex model import`). Auto when unreadable.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn saved_transcription_device() -> super::TranscriptionDevice {
         #[derive(Deserialize)]
         struct File {
@@ -456,6 +457,7 @@ impl AppSettings {
                         "meeting_notes_file",
                         "expire_meeting_audio",
                         "yearly_stats",
+                        "cohere_spellings",
                     ][..],
                 ),
             ] {
@@ -663,7 +665,26 @@ fn decode(data: &[u8]) -> (AppSettings, bool) {
     decode_value(&mut value)
 }
 
+/// Old key names a field still reads through `#[serde(alias)]`, as
+/// (object, old key, current key). serde rejects an object holding both as a
+/// duplicate field, so the old key is dropped when the current one is there.
+const SHADOWED_ALIASES: [(&str, &str, &str); 2] = [
+    ("/labs", "cohere_spellings", "vocabulary_spellings"),
+    ("/meetings", "never_offer", "providers"),
+];
+
+fn drop_shadowed_aliases(value: &mut Value) {
+    for (parent, old, current) in SHADOWED_ALIASES {
+        if let Some(Value::Object(object)) = value.pointer_mut(parent)
+            && object.contains_key(current)
+        {
+            object.remove(old);
+        }
+    }
+}
+
 fn decode_value(value: &mut Value) -> (AppSettings, bool) {
+    drop_shadowed_aliases(value);
     let mut repaired = false;
     loop {
         match serde_path_to_error::deserialize::<_, AppSettings>(&*value) {
@@ -712,7 +733,11 @@ fn needs_backup(data: &[u8]) -> bool {
     if settings_object(data).is_err() {
         return true;
     }
-    let Ok(settings) = serde_json::from_slice::<AppSettings>(data) else {
+    let Ok(mut value) = serde_json::from_slice::<Value>(data) else {
+        return true;
+    };
+    drop_shadowed_aliases(&mut value);
+    let Ok(settings) = serde_json::from_value::<AppSettings>(value) else {
         return true;
     };
     settings.validate_recording_duck_volume().is_err()

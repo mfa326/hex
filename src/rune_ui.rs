@@ -10,6 +10,7 @@
 //! design language (`rune-theme-opencode`); see `docs/design-system.md`.
 
 mod activity;
+mod agent_card;
 mod calls;
 #[cfg(hex_capture)]
 pub(crate) mod capture_capsule;
@@ -44,6 +45,7 @@ pub(crate) use self::meetings::meeting_import_failed;
 #[cfg(hex_capture)]
 mod captures;
 mod meetings_host;
+pub(crate) use meetings::MeetingFailureKind;
 pub(crate) use meetings_host::{meeting_edit_failed, meeting_failed, meeting_settings_saved};
 mod model_details;
 mod model_import;
@@ -152,18 +154,22 @@ pub(crate) fn run_app(
         let handle = handle.clone();
         Arc::new(move || handle.is_visible())
     });
-    let show = move |activation: Activation| match activation.token.or(activation.startup_id) {
-        Some(token) => handle.activate(token),
-        None => handle.open(),
+    let show = move |activation: Activation| {
+        host::fit_before_open(&handle);
+        match activation.token.or(activation.startup_id) {
+            Some(token) => handle.activate(token),
+            None => handle.open(),
+        }
     };
-    if let Some(activation) = first {
-        show(activation);
-    }
     let quit = app.handle();
     let window = app.handle();
     std::thread::Builder::new()
         .name("hex-window-requests".into())
         .spawn(move || {
+            // Here, not before `try_run`: fitting waits on the event loop.
+            if let Some(activation) = first {
+                show(activation);
+            }
             while let Ok(request) = requests.recv() {
                 match request {
                     Control::Activate(activation) => show(activation),
@@ -259,7 +265,11 @@ fn build(init: impl FnOnce() -> Ui + 'static) -> rune::App<Ui> {
         .init(init)
         .on_close(on_close)
         .on_visibility(on_visibility)
-        .compositor(WindowCompositor::shared());
+        .compositor(WindowCompositor::shared())
+        .chrome(rune::Chrome {
+            traffic_lights: Some(sidebar::TRAFFIC_LIGHTS),
+            ..rune::Chrome::DEFAULT
+        });
     // Linux records shortcuts from the window's keys, so a modifier pressed
     // alone reaches the recorder, which says Linux needs a key with it.
     #[cfg(target_os = "linux")]
@@ -434,12 +444,10 @@ const MIN_WINDOW_SIZE: (f32, f32) = (860.0, 560.0);
 /// (AeroSpace, yabai) float: the first-run tour opens centred this way.
 #[cfg(target_os = "macos")]
 pub(crate) fn fixed_window() -> rune::WindowOptions {
-    rune::WindowOptions {
-        min_size: Some(WINDOW_SIZE),
-        max_size: Some(WINDOW_SIZE),
-        resizable: false,
-        ..Default::default()
-    }
+    rune::WindowOptions::default()
+        .min_size(WINDOW_SIZE)
+        .max_size(WINDOW_SIZE)
+        .resizable(false)
 }
 
 fn spec() -> AppSpec<Ui> {
@@ -544,6 +552,9 @@ pub(crate) struct Ui {
     paste_preview: paste_picker::Preview,
     capture: Capture,
     vocabulary: vocabulary::VocabularyEditor,
+    /// General's Control with an agent card: each agent's hex skill and the
+    /// hex link.
+    agent_card: agent_card::AgentCard,
     /// The model the service was last seen preparing, and since when.
     preparing: Option<(TranscriptionModelId, Instant)>,
     /// When a text field last changed without being saved.
@@ -627,6 +638,10 @@ impl Ui {
         let live_typing_unsupported = connect.is_some()
             && crate::linux::session::LinuxSession::detect().is_wayland()
             && !crate::linux::paste::wayland_offers("zwp_input_method_manager_v2");
+        #[cfg(target_os = "linux")]
+        let compositor_hotkeys = connect.is_some()
+            && crate::linux::session::LinuxSession::detect().is_wayland()
+            && crate::linux::paste::wayland_offers("xx_hotkey_manager_v1");
         let mut ui = Self::with(settings, Service::Pending(connect));
         ui.error = error;
         #[cfg(target_os = "linux")]
@@ -634,6 +649,7 @@ impl Ui {
             ui.platform.paste = paste;
             ui.platform.clipboard_unrestorable = clipboard_unrestorable;
             ui.platform.live_typing_unsupported = live_typing_unsupported;
+            ui.platform.compositor_hotkeys = compositor_hotkeys;
         }
         // A mouse-button shortcut went back to its default: say so once.
         if ui.settings.mouse_shortcut_notice {
@@ -655,6 +671,7 @@ impl Ui {
         ui.tour = onboarding::Tour::start(&ui.settings, &ui.platform);
         onboarding_kit::live::open(&mut ui);
         ui.platform.set_login_item(host::launch_at_login());
+        agent_card::refresh(&mut ui);
         ui
     }
 
@@ -694,6 +711,7 @@ impl Ui {
             paste_preview: paste_picker::Preview::default(),
             capture: Capture::Idle,
             vocabulary,
+            agent_card: agent_card::AgentCard::default(),
             preparing: None,
             draft_since: None,
             duck_volume_drag: None,
@@ -756,6 +774,7 @@ impl Ui {
         self.preparing.is_some()
             || self.microphones_listing.is_some()
             || self.platform.login_item.is_none()
+            || self.platform.login_item_checking
             || !matches!(self.capture, Capture::Idle)
             || self.draft_since.is_some()
             || self.tour.is_some()
@@ -951,7 +970,12 @@ impl Ui {
                 }
                 // Previews flip at once.
                 platform::PlatformHost::Fixture(_) => {
-                    self.platform.set_login_item(Some(Ok(*enabled)));
+                    let status = if *enabled {
+                        crate::desktop::login_item::LoginItemStatus::Enabled
+                    } else {
+                        crate::desktop::login_item::LoginItemStatus::Disabled
+                    };
+                    self.platform.set_login_item(Some(Ok(status)));
                 }
                 // The switch moves now; macOS's answer settles it.
                 platform::PlatformHost::Native(_) => {
@@ -1110,7 +1134,7 @@ impl Ui {
             Modal::SoundSets => sound_sets::on_close(self),
             Modal::Vocabulary => vocabulary::on_close(self),
             Modal::Calls => calls::on_close(self),
-            Modal::HistoryStats => {}
+            Modal::HistoryStats | Modal::AgentSetup => {}
             #[cfg(hex_capture)]
             Modal::RoutingRules => scrawl::routing_rules::on_close(self),
         }
@@ -1150,6 +1174,7 @@ impl Ui {
         }
         self.pane = pane;
         match pane {
+            Pane::General => self.host.refresh_login_item(&mut self.platform),
             Pane::History => self.history.reload(self.settings.labs.history_stats),
             Pane::HudLab => self.ask(platform::PlatformRequest::ConfigureHud(self.platform.hud)),
             #[cfg(hex_capture)]
@@ -1355,7 +1380,10 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
         !crate::audio::watching_endpoints() && clock >= ui.microphones_listed_at + 3.0;
     #[cfg(not(target_os = "windows"))]
     let windows_fallback = false;
-    if ui.pane == Pane::General
+    // Labs › Backup microphone's menu names the inputs too.
+    let lists_microphones =
+        ui.pane == Pane::General || (ui.labs_open && ui.settings.labs.backup_microphone);
+    if lists_microphones
         && ui.live()
         && on_screen
         && (ui.microphones_route != Some(crate::audio::input_route_generation())
@@ -1425,6 +1453,7 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     changed |= general::poll_level(ui, clock, tx);
     changed |= explainer::poll(ui, clock, on_screen, tx);
     changed |= sound_sets::poll(ui, clock, tx);
+    changed |= agent_card::poll(ui, clock, tx);
     changed |= calls::poll(ui, clock, on_screen);
     #[cfg(hex_capture)]
     {
@@ -1561,6 +1590,7 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         Some(Modal::HistoryStats) => {
             layer.extend(history::stats_modal(ui, p, cx).into_iter().flatten());
         }
+        Some(Modal::AgentSetup) => layer.extend(agent_card::modal(ui, p)),
         #[cfg(hex_capture)]
         Some(Modal::RoutingRules) => layer.extend(scrawl::routing_rules::modal(ui, p)),
         None => {}
@@ -1587,6 +1617,15 @@ fn window_focused(ui: &mut Ui, focused: bool, tx: &mut Tx) {
     explainer::window_focused(ui, focused, tx);
     if focused {
         ui.send(Request::Desktop(DesktopAction::WindowFocused));
+        // An agent installed since, or a link made in a terminal, shows;
+        // General and the onboarding finale also re-read Launch at login in
+        // case the user changed approval in OS startup settings.
+        if ui.pane == Pane::General {
+            agent_card::refresh(ui);
+        }
+        if ui.pane == Pane::General || ui.tour.is_some() {
+            ui.host.refresh_login_item(&mut ui.platform);
+        }
     }
     // Screen Recording is often switched on in System Settings, so the
     // Annotate pane reads it again as soon as Hex comes back.

@@ -463,7 +463,10 @@ pub(super) fn sound_volume(settings: &AppSettings) -> f32 {
 
 pub(super) fn toggle_menu(ui: &mut Ui, menu: Menu) {
     ui.open = (ui.open != Some(menu)).then_some(menu);
-    if matches!(ui.open, Some(Menu::Microphone)) {
+    if matches!(
+        ui.open,
+        Some(Menu::Microphone | Menu::Pick("backup-microphone"))
+    ) {
         refresh_microphones(ui);
     }
     if matches!(ui.open, Some(Menu::Pick("meeting-audio-source"))) {
@@ -1111,7 +1114,7 @@ pub(super) fn recorder_face(p: Paint, face: Face, live: bool) -> El {
                             .shrink()
                             .py(HELD_SHADOW_ROOM)
                             .pr(HELD_FADE)
-                            .clip_fade(0.0, 0.0, HELD_FADE, 0.0)
+                            .clip_fade_x_edges(0.0, HELD_FADE)
                             .child(row().key("keys").gap(KEY_GAP).children(
                                 held.iter().enumerate().map(|(index, cap)| {
                                     keycap(p, index, cap, KeySize::Small, true)

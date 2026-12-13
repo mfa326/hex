@@ -11,9 +11,9 @@ use rune_kit::{Button, ButtonVariant, TextInput};
 
 use super::controls::{
     ButtonKind, CardRow, Choice, DESCRIPTION, METRICS, Paint, PushSize, button, card, folding,
-    icon_toggle_row, nested, note, page, raised, select_sized, setting_row, status_dot, toggle_row,
+    nested, note, page, raised, select_sized, setting_row, status_dot, toggle_row,
 };
-use super::icons::{ERASER, MIC};
+use super::icons::MIC;
 use super::lists::{STEP_BADGE, Tone, lead_mark, step_badge, tone_tag};
 use super::modes::{application_icon, monogram};
 use super::settings::toggle_menu;
@@ -22,6 +22,7 @@ use crate::app_settings::DictationMode;
 use crate::desktop::i18n::{tr, tr_fill};
 use crate::dictation::text_replacements::ReplacementSet;
 
+mod cleanup;
 mod examples;
 
 /// The narrowest the agent card's lead (spark and copy) gets before its
@@ -186,7 +187,7 @@ fn builtin(id: &str) -> Option<(&'static str, &'static str)> {
 
 /// The Try field's sentence after every dictation's corrections and
 /// built-in steps. Scripts and rewriting run only when dictating.
-fn preview(mode: &DictationMode, input: &str) -> String {
+pub(super) fn preview(mode: &DictationMode, input: &str) -> String {
     let mut output = ReplacementSet::new(&mode.replacements).replace(input);
     for id in &mode.transformations {
         if let Some(next) = crate::personal_commands::apply_builtin_transformation(id, &output) {
@@ -209,7 +210,7 @@ pub(super) fn pane(ui: &Ui, p: Paint, reduced: bool, layer: &mut Vec<El>) -> El 
     if ui.settings.labs.dictation_style {
         content = content.child(dictation_style(ui, p, layer));
     }
-    content = content.child(clean_up_what_i_say(ui, p));
+    content = content.child(cleanup::clean_up_what_i_say(ui, p));
     if super::general::chinese::shown(ui) {
         content = content.child(chinese_spacing(ui, p));
     }
@@ -392,33 +393,6 @@ fn every_dictation(ui: &Ui, p: Paint, mode: &DictationMode) -> El {
     )
 }
 
-/// On-device English cleanup tagger: removes disfluencies and formats spoken
-/// numbers, emails, and links; anyone who wants verbatim output can switch it
-/// off here.
-fn clean_up_what_i_say(ui: &Ui, p: Paint) -> El {
-    labeled(
-        p,
-        "clean-up-output",
-        tr("Cleanup"),
-        tr("English only"),
-        vec![
-            icon_toggle_row(
-                p,
-                "clean-up-what-i-say",
-                &ERASER,
-                tr("Clean up what I say"),
-                tr("Removes ums and repeats, and writes numbers, emails, and links as text"),
-                ui.settings.clean_up_what_i_say,
-                |ui: &mut Ui| {
-                    let on = !ui.settings.clean_up_what_i_say;
-                    ui.update(|settings| settings.clean_up_what_i_say = on);
-                },
-            )
-            .into(),
-        ],
-    )
-}
-
 /// Space between Chinese characters and English words or numbers, shown in
 /// Output while Chinese or Cantonese is the dictation language.
 fn chinese_spacing(ui: &Ui, p: Paint) -> El {
@@ -464,6 +438,7 @@ fn dictation_style(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         None,
         ui.open == Some(Menu::Pick("dictation-style")),
         choices,
+        Vec::new(),
         |ui| toggle_menu(ui, Menu::Pick("dictation-style")),
         layer,
         200.0,
@@ -507,7 +482,13 @@ fn without_processing(ui: &Ui, p: Paint) -> El {
 }
 
 /// A section label with a faint hint at its end, over a card.
-fn labeled(p: Paint, key: &str, title: &str, hint: &str, rows: Vec<CardRow>) -> El {
+fn labeled<'a>(
+    p: Paint,
+    key: &str,
+    title: &str,
+    hint: impl Into<Option<&'a str>>,
+    rows: Vec<CardRow>,
+) -> El {
     col()
         .key(key)
         .gap(METRICS.label_gap)
@@ -517,7 +498,10 @@ fn labeled(p: Paint, key: &str, title: &str, hint: &str, rows: Vec<CardRow>) -> 
                 .gap(8.0)
                 .center_y()
                 .child(p.section_label(title).grow(1.0))
-                .child(text(hint).key("hint").font(p.k.ty.small).color(p.faint())),
+                .children(
+                    hint.into()
+                        .map(|hint| text(hint).key("hint").font(p.k.ty.small).color(p.faint())),
+                ),
         )
         .child(card(p, "card", rows))
 }
@@ -660,7 +644,7 @@ fn fix_row(ui: &Ui, p: Paint, trial: &str) -> El {
         let copied = ui.output.prompt_copied && ui.output.fix_copied.as_deref() == Some(trial);
         Button::new(if copied { tr("Copied") } else { tr("Fix this") })
             .variant(ButtonVariant::Ghost)
-            .on_press_tx(|ui: &mut Ui, tx: &mut Tx| fix_this(ui, tx))
+            .on_press(|ui: &mut Ui, tx: &mut Tx| fix_this(ui, tx))
             .build_push(p.k)
             .key("fix-this")
     });

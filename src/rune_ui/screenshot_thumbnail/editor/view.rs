@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use rune::tok::space;
 use rune::{
     Anim, Cursor, Cx, Drag, El, Phase, PopupMenu, Spring, SpringPair, TextStyle, Transition, Tx,
     el, row, text,
@@ -13,15 +14,15 @@ use super::clip::{Clip, Grip, duration_label, position_label, size_label};
 use super::layers;
 use super::marks::{self, Mark, Tool};
 use super::{
-    Editor, Layout, Listen, Out, PAD, Pressed, SendList, Sessions, Shot, Talk, clamp_panel,
-    matching, talk, zoom,
+    Editor, Layout, Listen, Out, PAD, Pressed, SendList, Sessions, Shot, clamp_panel, matching,
+    zoom,
 };
 use crate::app_settings::ExportSize;
 use crate::desktop::i18n::tr;
 use crate::rune_ui::capture_capsule::ink::{ink_red, layer};
 use crate::rune_ui::capture_capsule::surface::{self, CHIP_H, CHIP_PX, SHELL_RADIUS, medium};
-use crate::rune_ui::controls::{PAUSE, PLAY, Paint, status_dot};
-use crate::rune_ui::icons::{ARROW_TOOL, BOX_TOOL, CROP_TOOL, MIC, PEN, TEXT_TOOL};
+use crate::rune_ui::controls::{PAUSE, PLAY, Paint};
+use crate::rune_ui::icons::{ARROW_TOOL, BOX_TOOL, CROP_TOOL, PEN, REDO, TEXT_TOOL, UNDO};
 
 /// The panel's corner, the capsule's and the thumbnail's.
 const RADIUS: f32 = SHELL_RADIUS;
@@ -183,8 +184,8 @@ fn canvas_el(p: Paint, s: &Editor, shot: &Shot, layout: Layout) -> El {
     if let Some(player) = s
         .clip
         .as_ref()
-        .filter(|c| c.live && !s.zooming())
-        .and_then(|c| c.player.as_ref())
+        .filter(|_| !s.zooming())
+        .and_then(Clip::movie)
     {
         image = image.child(
             el().key("movie")
@@ -278,6 +279,12 @@ fn toolbar(p: Paint, s: &Editor, w: f32) -> El {
                 .px(6.0),
         );
     }
+    if s.clip.is_none() {
+        bar = bar
+            .child(history_button(p, s, false))
+            .child(history_button(p, s, true))
+            .child(el().w(space::S1).h_full());
+    }
     for tool in Tool::ALL.into_iter().filter(|_| s.clip.is_none()) {
         bar = bar.child(
             IconButton::new(icon(tool))
@@ -318,7 +325,7 @@ fn toolbar(p: Paint, s: &Editor, w: f32) -> El {
             k,
             Button::new(tr("Retry"))
                 .variant(ButtonVariant::Ghost)
-                .on_press_tx(|s: &mut Editor, tx| s.retry(tx)),
+                .on_press(|s: &mut Editor, tx: &mut Tx| s.retry(tx)),
         ));
     }
     if cfg!(target_os = "macos") && s.clip.is_none() && crate::app_settings::capture_on_now() {
@@ -326,7 +333,7 @@ fn toolbar(p: Paint, s: &Editor, w: f32) -> El {
             k,
             Button::new(tr("Annotate"))
                 .variant(ButtonVariant::Ghost)
-                .on_press_tx(|s: &mut Editor, tx| s.annotate(tx)),
+                .on_press(|s: &mut Editor, tx: &mut Tx| s.annotate(tx)),
         ));
     }
     // A recording's size is picked beside it, so its save says what it does.
@@ -339,13 +346,13 @@ fn toolbar(p: Paint, s: &Editor, w: f32) -> El {
         k,
         Button::new(pressed_label(s, Pressed::Copy, tr("Copy")))
             .variant(ButtonVariant::Contrast)
-            .on_press_tx(|s: &mut Editor, tx| s.deliver(Out::Copy, tx)),
+            .on_press(|s: &mut Editor, tx: &mut Tx| s.deliver(Out::Copy, tx)),
     ))
     .child(push(
         k,
         Button::new(pressed_label(s, Pressed::Save, save))
             .variant(ButtonVariant::Ghost)
-            .on_press_tx(|s: &mut Editor, tx| s.choose_save(tx)),
+            .on_press(|s: &mut Editor, tx: &mut Tx| s.choose_save(tx)),
     ))
     .child(push(
         k,
@@ -360,10 +367,33 @@ fn toolbar(p: Paint, s: &Editor, w: f32) -> El {
             .control_size(ControlSize::Large)
             .label(tr("Close"))
             .help(tr("Close"))
-            .on_press_tx(|s: &mut Editor, tx| s.close(tx))
+            .on_press(|s: &mut Editor, tx: &mut Tx| s.close(tx))
             .build(k)
             .key("close"),
     )
+}
+
+/// Undo or Redo, greyed until there is a step on that stack.
+fn history_button(p: Paint, s: &Editor, redo: bool) -> El {
+    let k = p.k;
+    let label = if redo { tr("Redo") } else { tr("Undo") };
+    let stack = if redo { &s.redo_stack } else { &s.undo_stack };
+    IconButton::new(if redo { &REDO } else { &UNDO })
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Large)
+        .label(label)
+        .help(label)
+        .shortcut(if redo { "⇧⌘Z" } else { "⌘Z" })
+        .disabled(stack.is_empty())
+        .on_press(move |s: &mut Editor| {
+            if redo {
+                s.redo();
+            } else {
+                s.undo();
+            }
+        })
+        .build(k)
+        .key(if redo { "redo" } else { "undo" })
 }
 
 /// `label`, or how far the export pressed on it is.
@@ -400,7 +430,7 @@ fn export_size(k: &rune_kit::Kit, s: &Editor) -> El {
                 .child(text(shown).font(font).color(ink).single_line())
                 .child(rune::icon(&rune_theme_opencode::icons::CHEVRON_DOWN, 10.0).color(ink))
         })
-        .on_press_tx(move |_: &mut Editor, tx| {
+        .on_press(move |_: &mut Editor, tx: &mut Tx| {
             let menu = PopupMenu::picker(options.clone(), size.id());
             tx.popup_menu(menu, "export-size", |s: &mut Editor, picked, tx| {
                 if let Some(size) = ExportSize::ALL
@@ -424,9 +454,9 @@ fn estimate_label(size: ExportSize, bytes: u64) -> String {
     }
 }
 
-/// Under the shot: the microphone, then what was said over the shot, or
-/// how to say it. While a dictation goes, the microphone carries the
-/// recording dot and the words end with where it's at.
+/// Under the shot: what was said over it. While a dictation goes the
+/// words end with where it's at; with nothing said and nothing going, the
+/// row is gone, leaving the shot the room.
 fn words_el(p: Paint, s: &Editor, layout: Layout) -> El {
     let k = p.k;
     let [x, y, w, h] = layout.words;
@@ -441,7 +471,7 @@ fn words_el(p: Paint, s: &Editor, layout: Layout) -> El {
             .key("words")
             .absolute(x, y)
             .size(w, h)
-            .py(super::WORDS_PY)
+            .py(space::S1)
             .center_y()
             .child(
                 words
@@ -451,66 +481,50 @@ fn words_el(p: Paint, s: &Editor, layout: Layout) -> El {
                     .min_w(0.0),
             );
     }
-    let recording = s.listen == Listen::Recording;
-    let mic_label = if recording {
-        tr("Finish talking")
-    } else {
-        tr("Talk over it")
-    };
-    let mut mic = IconButton::new(&MIC)
-        .variant(IconButtonVariant::Ghost)
-        .control_size(ControlSize::Large)
-        .label(mic_label)
-        .help(mic_label)
-        .expanded(recording)
-        .on_press(|_: &mut Editor| talk(Talk::Toggle))
-        .build(k)
-        .key("mic");
-    if recording {
-        mic = mic.child(status_dot(p.danger()).absolute(19.0, 4.0));
+    if !s.shows_words() {
+        return el().key("words").absolute(x, y).size(w, 0.0);
     }
     let status = match s.listen {
         Listen::Idle => None,
         Listen::Recording => Some(tr("Listening…")),
         Listen::Transcribing => Some(surface::processing()),
     };
-    let words = if !s.words.is_empty() {
-        text(&s.words).color(p.text())
-    } else if let Some(status) = status {
-        text(status).color(p.muted())
-    } else if cfg!(target_os = "macos") {
-        text(tr("Talk over it")).color(p.faint())
-    } else {
-        text(tr("Hold your dictation shortcut to talk over it")).color(p.faint())
-    };
     let mut line = row()
         .grow(1.0)
         .h_full()
-        .py(super::WORDS_PY)
+        .py(space::S1)
         .center_y()
-        .gap(8.0)
-        .child(
-            words
+        .gap(space::S2);
+    if s.words.is_empty() {
+        if let Some(status) = status {
+            line = line.child(
+                text(status)
+                    .font(medium())
+                    .color(p.muted())
+                    .max_lines(super::WORDS_LINES)
+                    .grow(1.0)
+                    .min_w(0.0),
+            );
+        }
+    } else {
+        line = line.child(
+            text(&s.words)
                 .font(medium())
+                .color(p.text())
                 .max_lines(super::WORDS_LINES)
                 .grow(1.0)
                 .min_w(0.0),
         );
-    if let Some(status) = status.filter(|_| !s.words.is_empty()) {
-        line = line.child(
-            text(status)
-                .font(surface::small())
-                .color(p.muted())
-                .single_line(),
-        );
+        if let Some(status) = status {
+            line = line.child(
+                text(status)
+                    .font(surface::small())
+                    .color(p.muted())
+                    .single_line(),
+            );
+        }
     }
-    let mut bar = row()
-        .key("words")
-        .absolute(x, y)
-        .size(w, h)
-        .gap(super::GAP)
-        .child(mic.self_start())
-        .child(line);
+    let mut bar = row().key("words").absolute(x, y).size(w, h).child(line);
     if !s.words.is_empty() && s.listen == Listen::Idle {
         bar = bar.child(
             IconButton::new(k.glyph.close)
@@ -548,7 +562,7 @@ fn transport_el(p: Paint, clip: &Clip, layout: Layout) -> El {
         .label(name)
         .help(name)
         .shortcut("Space")
-        .on_press_tx(|s: &mut Editor, tx| {
+        .on_press(|s: &mut Editor, tx: &mut Tx| {
             if let Some(clip) = &mut s.clip {
                 clip.toggle_play();
             }
@@ -802,9 +816,10 @@ fn send_list(p: Paint, list: &SendList) -> El {
         if i == list.selected {
             entry = entry.fill(k.c.hover);
         }
-        body = body.child(
-            entry.on_press_tx(move |s: &mut Editor, tx| s.deliver(Out::Send(dest.clone()), tx)),
-        );
+        body =
+            body.child(entry.on_press(move |s: &mut Editor, tx: &mut Tx| {
+                s.deliver(Out::Send(dest.clone()), tx)
+            }));
     }
     body
 }

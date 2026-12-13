@@ -2,6 +2,13 @@
 //! bar, in it, or out of the notch (`hud_placement`), from `NSScreen`'s
 //! metrics, and kept on every Space. The main thread's pump hands it the
 //! listener's events.
+//!
+//! A start's reveal needs no extra pre-paint here: the HUD's overlay prewarms
+//! and macOS keeps its panel, so Rune commits and draws the reveal frame into
+//! that retained panel at alpha zero before it orders the panel in
+//! (`show_fading` → `refresh_for_reveal_at`), and the first frame on screen
+//! is the current one. The pump only has to keep frames coming while
+//! [`DictationIndicatorUi::animating`] is true.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -22,14 +29,10 @@ use crate::rune_ui::live_text::Spot;
 /// `NSStatusWindowLevel`: over other apps' windows, under the menu bar.
 const STATUS_LEVEL: isize = 25;
 
-/// The screen under the pointer (else the main one) as `hud_placement`
-/// reads it, the primary screen's top, which Rune's global space hangs
-/// from, the screen's backing scale, and its `NSScreenNumber`, which Rune's
-/// `NativeDisplayId::MacOS` pins an overlay to.
-pub(crate) fn pointer_screen(
+fn pointer_screen_at(
     mtm: MainThreadMarker,
+    pointer: (f64, f64),
 ) -> Option<(hud_placement::Screen, f64, f64, Option<u32>)> {
-    let pointer = NSEvent::mouseLocation();
     let screens = NSScreen::screens(mtm);
     let primary = screens.iter().next()?;
     // The half-open rule Rune resolves `UnderPointer` with (closed at a
@@ -41,10 +44,10 @@ pub(crate) fn pointer_screen(
         .iter()
         .find(|screen| {
             let frame = screen.frame();
-            pointer.x >= frame.origin.x
-                && pointer.x < frame.origin.x + frame.size.width
-                && pointer.y > frame.origin.y
-                && pointer.y <= frame.origin.y + frame.size.height
+            pointer.0 >= frame.origin.x
+                && pointer.0 < frame.origin.x + frame.size.width
+                && pointer.1 > frame.origin.y
+                && pointer.1 <= frame.origin.y + frame.size.height
         })
         .or_else(|| NSScreen::mainScreen(mtm))?;
     Some((
@@ -53,6 +56,17 @@ pub(crate) fn pointer_screen(
         screen.backingScaleFactor(),
         screen_number(&screen),
     ))
+}
+
+/// The screen under the pointer (else the main one) as `hud_placement`
+/// reads it, the primary screen's top, which Rune's global space hangs
+/// from, the screen's backing scale, and its `NSScreenNumber`, which Rune's
+/// `NativeDisplayId::MacOS` pins an overlay to.
+pub(crate) fn pointer_screen(
+    mtm: MainThreadMarker,
+) -> Option<(hud_placement::Screen, f64, f64, Option<u32>)> {
+    let pointer = NSEvent::mouseLocation();
+    pointer_screen_at(mtm, (pointer.x, pointer.y))
 }
 
 fn screen_metrics(screen: &NSScreen) -> hud_placement::Screen {
@@ -203,8 +217,12 @@ pub(crate) struct DictationIndicatorUi {
     /// new window, with a new number, when it remakes the overlay.
     panel: Option<(u32, Retained<NSWindow>)>,
     /// This show's re-home attempts: a stranding gets a bounded few, and a
-    /// panel seen on the active Space or a hide starts the budget over.
+    /// panel seen on the active Space, a hide, or a new dictation starts the
+    /// budget over.
     rehome: rehome::Rehome,
+    /// A hide was sent for a finished HUD stranded on another Space, and
+    /// `shown` has not flipped yet: send it once.
+    hiding_stranded: bool,
 }
 
 impl DictationIndicatorUi {
@@ -213,10 +231,17 @@ impl DictationIndicatorUi {
             hud,
             panel: None,
             rehome: rehome::Rehome::default(),
+            hiding_stranded: false,
         }
     }
 
     pub(crate) fn handle(&mut self, event: HudEvent) {
+        if matches!(&event, HudEvent::Started) {
+            // Each dictation gets its own re-home attempts, even when a
+            // stranded HUD never got to hide since the last one (#3690).
+            self.rehome.started();
+            self.hiding_stranded = false;
+        }
         self.hud.send(event);
     }
 
@@ -237,6 +262,7 @@ impl DictationIndicatorUi {
         if !shown {
             // Each show gets a fresh budget.
             self.rehome.hide();
+            self.hiding_stranded = false;
             return;
         }
         if let Some(mtm) = MainThreadMarker::new() {
@@ -245,14 +271,9 @@ impl DictationIndicatorUi {
         if !animating {
             return;
         }
-        let pointer =
-            (crate::labs::liquid_glass_hud() && !crate::labs::classic_indicator()).then(|| {
-                let p = NSEvent::mouseLocation();
-                (p.x, p.y)
-            });
-        self.hud.overlay.update_if(move |hud, _| {
+        self.hud.overlay.update_if(|hud, _| {
             hud.sync_placement();
-            hud.sync_pointer_hover(pointer)
+            false
         });
     }
 
@@ -327,8 +348,10 @@ impl DictationIndicatorUi {
     /// so an attempt is judged, and logged, only on a later tick: one that
     /// still finds the panel elsewhere after [`rehome::wait`] counts it and
     /// tries again with a longer wait, for at most [`rehome::MAX_REPAIRS`]
-    /// attempts, reset when the panel is seen on the active Space or the HUD
-    /// hides, so a repair that did not take cannot loop.
+    /// attempts, reset when the panel is seen on the active Space, the HUD
+    /// hides, or a dictation starts, so a repair that did not take cannot
+    /// loop. A finished HUD left stranded is hidden there
+    /// ([`Self::hide_if_stranded_and_done`]).
     fn rehome_on_active_space(&mut self, mtm: MainThreadMarker) {
         let Some((number, panel)) = self.panel(mtm) else {
             return;
@@ -374,6 +397,33 @@ impl DictationIndicatorUi {
         if decision.repair == rehome::Repair::Rehome {
             rehome_panel(&panel);
         }
+        self.hide_if_stranded_and_done(number, located);
+    }
+
+    /// Hides a HUD whose dictation ended while its panel is stuck on another
+    /// Space after every re-home failed. The HUD hides itself only from a
+    /// drawn frame, and a panel on a Space the user is not on draws none, so
+    /// it stayed "shown" there across later dictations, each of which then
+    /// reused the stuck panel instead of showing afresh (#2875, #3690). A
+    /// recording's HUD is left alone so its attempts can still land.
+    fn hide_if_stranded_and_done(&mut self, number: u32, located: rehome::Located) {
+        if self.hiding_stranded
+            || located != rehome::Located::Elsewhere
+            || !self.rehome.spent()
+            || self.hud.recording.load(Ordering::Acquire)
+        {
+            return;
+        }
+        self.hiding_stranded = true;
+        tracing::info!(
+            window = number,
+            "the dictation HUD finished on another Space; hiding it there"
+        );
+        self.hud.overlay.update_if(|hud, _| {
+            let shown = hud.is_shown();
+            hud.hide();
+            shown
+        });
     }
 }
 
@@ -389,51 +439,6 @@ impl Hud {
         if let super::HudPresence::Shown { placed } = &mut self.presence {
             *placed = Some(next);
         }
-    }
-
-    /// Keeps `OverlayInput::None` on every normal press while Labs › Liquid Glass
-    /// HUD is off or the pointer is outside the pill, flipping to
-    /// `OverlayInput::Regions` and requesting one `view()` update only while
-    /// recording with the lab on and the pointer inside the ~8 pt halo.
-    pub(super) fn sync_pointer_hover(&mut self, pointer: Option<(f64, f64)>) -> bool {
-        let Some(pointer) = pointer.filter(|_| self.can_hover_lock()) else {
-            let changed = self.hover.hovered || self.hover.input_mode != rune::OverlayInput::None;
-            self.hover.disarm(self.this.as_ref());
-            if changed {
-                self.animating.store(true, Ordering::Release);
-            }
-            return changed;
-        };
-        let inside = self.pointer_in_hover_halo(pointer);
-        let was_hovered = self.hover.hovered;
-        let want_input = if inside {
-            rune::OverlayInput::Regions
-        } else {
-            rune::OverlayInput::None
-        };
-        let input_changed = self.hover.set_input(want_input, self.this.as_ref());
-        self.hover.hovered = inside;
-        super::hover_lock::set_pointer_over_hud(inside);
-        if inside != was_hovered || input_changed {
-            self.animating.store(true, Ordering::Release);
-            return true;
-        }
-        false
-    }
-
-    fn pointer_in_hover_halo(&self, pointer: (f64, f64)) -> bool {
-        let (Some(placed), Some(drawn)) = (self.placed(), self.drawn.as_ref()) else {
-            return false;
-        };
-        let (wx, wy) = super::hover_lock::screen_to_window(placed.top_left, pointer);
-        let geom = super::hover_lock::WingGeom::compute(
-            drawn,
-            self.layout,
-            true,
-            self.hover.progress(),
-            self.hover.hovered,
-        );
-        super::hover_lock::rect_contains(geom.hover_sensor, wx, wy)
     }
 
     /// With the HUD hidden, the live text starts where its plate would sit
@@ -460,9 +465,12 @@ impl Hud {
     }
 
     pub(super) fn place_on_pointer_screen(&mut self, overlay: &OverlayHandle<Hud>) {
-        let Some((mut metrics, primary_top, _, display)) =
-            MainThreadMarker::new().and_then(pointer_screen)
-        else {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let location = NSEvent::mouseLocation();
+        let pointer = (location.x, location.y);
+        let Some((mut metrics, primary_top, _, display)) = pointer_screen_at(mtm, pointer) else {
             return;
         };
         let classic = crate::labs::classic_indicator();
@@ -487,10 +495,8 @@ impl Hud {
         // Labs › Indicator follows mouse takes any shown position, the notch
         // included; Hidden never reaches here. The pump places a shown HUD on
         // every frame, so it follows the pointer while it moves.
-        let follow = crate::labs::indicator_follows_mouse().then(|| {
-            let pointer = NSEvent::mouseLocation();
-            hud_placement::near_pointer(&metrics, content, (pointer.x, pointer.y))
-        });
+        let follow = crate::labs::indicator_follows_mouse()
+            .then(|| hud_placement::near_pointer(&metrics, content, pointer));
         let bottom = self.position == IndicatorPosition::Bottom;
         let gap = crate::labs::hud_bottom_gap();
         // Beside the pointer it isn't on an edge; on one, the overlay dock

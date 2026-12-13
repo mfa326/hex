@@ -106,10 +106,16 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     var fastTaps: FastTaps? = null
     /** How fast the word's taps came on average (0…1), while Looser fast taps is on; 0 without taps. */
     val speed get() = if (speeds.isEmpty()) 0.0 else speeds.average()
+    /** Labs › Keyboard › Hardware keyboard: the letters came from a physical keyboard, so there are no taps to read and
+     * space corrects the spelling alone ([HardwareFixes]). */
+    private var physical = false
+    /** What [HardwareFixes] last read for [token], once per word: the strip and space ask again and again. */
+    private var physicalFix: Pair<String, String?>? = null
     /** Starts a word after `before`. The word a space just finished stays revisable only when
      * `before` is still the text it left; an empty `before` keeps it for the next call. */
     fun reset(before: String = "") {
         token = ""; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); personalized = false; decision = null; literalOnly = false
+        physical = false; physicalFix = null
         this.before = before
         previousText = previousWord(before).takeIf { it.isNotEmpty() }
         previous = model.context(previousText.orEmpty())
@@ -176,6 +182,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             if (prefix !in elisions) continue
             val rest = word.substring(cut)
             if (!elidesInto(model.language, rest)) continue
+            if (truncated("$prefix'$rest")) continue
             val index = model.index(rest)
             if (index < 0 || model.frequencyCost(index) > ELISION_REST_COST) continue
             // "laltro" and "lanno" are the books' run-together spellings too, so a known spelling alone
@@ -187,6 +194,23 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             return prefix + "'" + rest
         }
         return null
+    }
+    // Whether [word] is an Italian truncation written as an elision ("un'anno", "un'altro", "buon'anno"):
+    // "un", "nessun" and "buon" take no apostrophe before a masculine word ("un anno"). An elided spelling
+    // counts only where the model has it, and is dropped when the two words apart, as a stored pair, are
+    // TRUNCATION_MARGIN nats cheaper than it: "un'altro" 13.6 against "un" + "altro" 8.4. A word of either
+    // gender stays ("un'importante" 12.0 against 11.25, "un'ulteriore" 11.25 against 10.75), as do "un'ora",
+    // "un'idea" and "nessun'altra", with no masculine pair. Your own words are yours.
+    private fun truncated(word: String): Boolean {
+        val lower = word.lowercase(Locale.ROOT)
+        val cut = lower.indexOf('\'')
+        if (cut <= 0 || lower.substring(0, cut) !in TRUNCATIONS[model.language].orEmpty()) return false
+        if (decoder.personal?.owns(word) == true) return false
+        val elided = model.index(lower)
+        if (elided < 0) return true
+        val prefix = model.index(lower.substring(0, cut))
+        val pair = model.pairCost(prefix, model.index(lower.substring(cut + 1)))
+        return pair >= 0 && model.unigramCost(prefix) + pair + TRUNCATION_MARGIN < model.unigramCost(elided)
     }
     // Whether an elision runs into [rest]: a vowel, accents and ligatures included ("un'altra",
     // "l'uomo", "l'heure"), and an h. Italian elides the h of the avere forms alone (l'ho, l'hai,
@@ -249,12 +273,14 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         if (fix == null) short.firstOrNull { s -> pool.none { it.equals(s, ignoreCase = true) } }?.let(::add)
         val readings = nearWords && !standIn && spatial && token.length >= 2 && !protected()
         fun reading(text: String) = if (decoder.personal?.owns(text) == true) yours(text) else shown(text)
-        if (readings && token.length >= 3) for (r in decision().readings) add(reading(r.text))
+        // A reading of a token typed with no apostrophe gets no wrong truncation ("unaltro" never offers "un'altro").
+        fun read() { for (r in decision().readings) if ('\'' in lower || !truncated(r.text)) add(reading(r.text)) }
+        if (readings && token.length >= 3) read()
         for (s in short) add(s)
         // Your own words before the rest of the dictionary's (iOS lists UILexicon terms with them).
         for (w in personalCompletions) add(yours(w))
         if (!standIn) for (w in model.completions(lower, suggestSwearWords, previous)) add(shown(model.text(w)))
-        if (readings && token.length < 3) for (r in decision().readings) add(reading(r.text))
+        if (readings && token.length < 3) read()
         if (pool.isEmpty()) return listOf(typed)
         val first = if (fix != null) Suggestion(fix, Suggestion.Kind.Fix) else Suggestion(pool[0], Suggestion.Kind.Word)
         val words = listOf(first) + pool.drop(1).map { Suggestion(it, Suggestion.Kind.Word) }
@@ -281,13 +307,20 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     }
     /** An apostrophe typed inside a contraction ("don't", "o'clock") keeps the word and its earlier letter taps. */
     fun apostrophe(mark: String) {
-        token += mark; decision = null
+        token += mark; decision = null; physicalFix = null
+    }
+    /** Labs › Keyboard › Hardware keyboard: [text] as the physical keyboard made it (a capital, an accent). No tap says
+     * which key was meant, so space and the closing marks read the spelling ([HardwareFixes]). */
+    fun hardwareLetter(text: String) {
+        physical = true; physicalFix = null
+        token += text; decision = null
     }
     fun explicit(text: String) {
-        token += text; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); decision = null; literalOnly = true
+        token += text; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); decision = null; literalOnly = true; physicalFix = null
     }
     fun pop() {
         if (token.isEmpty()) return
+        physicalFix = null
         val last = token.last()
         val letterCount = token.count { it != '\'' && it != '\u2019' }
         if (last != '\'' && last != '\u2019' && taps.size == letterCount) {
@@ -338,6 +371,21 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         if (standIn || near.isEmpty()) return hit
         val token = currentToken(before)
         if (token == null && before.lastOrNull()?.let { it.isLetterOrDigit() || it == '\'' || it == '\u2019' } == true) return hit
+        return likelierKey(token, if (token == null) before else before.dropLast(token.length), hit, near, keys)
+    }
+    /** [likelierKey]'s letter from the word this keyboard is already typing ([token]) and the text before it ([before],
+     * as [reset] was given it), so the app's field is never read for it: getTextBeforeCursor waits on the app's main
+     * thread, up to 2 s on a busy app. The keyboard resets the word whenever the caret moves where it did not expect it
+     * ([KeyboardEngine.updateSelection]), so it is the field's word whenever this is asked. */
+    fun likelierKey(hit: Char, near: Map<Char, Double>, keys: Collection<Char>): Char {
+        if (standIn || near.isEmpty()) return hit
+        val typed = token.takeIf { it.isNotEmpty() }
+        if (typed == null && before.lastOrNull()?.let { it.isLetterOrDigit() || it == '\'' || it == '\u2019' } == true) return hit
+        return likelierKey(typed, before, hit, near, keys)
+    }
+    // [token] is the word right before the cursor, or null; [rest] is the text before it.
+    private fun likelierKey(token: String?, rest: String, hit: Char, near: Map<Char, Double>,
+                            keys: Collection<Char>): Char {
         val continuations = model.continuations(lookup((token ?: "").lowercase())) ?: return hit
         val keyed = keys.mapTo(HashSet()) { model.code(it.lowercaseChar()) }
         val mass = DoubleArray(continuations.size)
@@ -347,7 +395,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         // Right after an elided article or pronoun ("l", "qu"), the apostrophe key is the likeliest: the
         // books split the commonest elisions off ("l'", "d'"), so the word list can't say so itself.
         val elided = token != null && lookup(token.lowercase()) in ELISIONS[model.language].orEmpty() &&
-            before.dropLast(token.length).lastOrNull().let { boundary(it) }
+            rest.lastOrNull().let { boundary(it) }
         if (elided && model.apostrophe != 0) mass[model.apostrophe] = maxOf(mass[model.apostrophe], total)
         fun odds(c: Char) = model.code(c.lowercaseChar()).takeIf { it != 0 }?.let { kotlin.math.ln(mass[it] + total * 1e-4) }
         var best = hit
@@ -411,6 +459,8 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         val allCaps = token.length >= 2 && token.all { it.isUpperCase() }
         if (token.drop(1).any { it.isUpperCase() } && !allCaps) return null
         if (model.language == "en" && lower in shorthand) return null
+        // A Portuguese verb after a word that says a verb follows stays the verb ("ela pratica", not "prática").
+        if (ContextWords.keepsVerb(model.language, lower, previousText)) return null
         // A word the same letters spell with an apostrophe or an accent, or one that sounds alike,
         // chosen by the word before when it says so clearly ("yes id" -> "yes I'd", "the id" stays).
         if (!allCaps && '\'' !in token && '\u2019' !in token) ContextWords.choice(model, token, previousText, null, sentenceStart)
@@ -421,6 +471,9 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             } else cased(it) }
         }
         if (allCaps) return null
+        // A word typed on a physical keyboard has no taps to read: its spelling, the word before and the lists decide,
+        // never the keys (Labs › Keyboard › Hardware keyboard).
+        if (physical && taps.isEmpty()) return spellingFix() ?: capitalised(token)
         if (!spatial) return capitalised(token)
         // A name, day or place typed in lowercase takes its capital ("mary" -> "Mary", "paros" -> "Paris"),
         // a German noun takes its capital ("haus" -> "Haus"), English "i'm"/"i'll" take "I", and a word with
@@ -435,6 +488,16 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             }.joinToString(" ")
         }
         return capitalised(fix) ?: fix
+    }
+
+    /** Labs › Keyboard › Hardware keyboard: the word as space should spell it ([HardwareFixes]), cased as the strip shows
+     * it — a name or a brand with its own spelling, a capital typed kept — or null to leave it exactly as typed. */
+    private fun spellingFix(): String? {
+        physicalFix?.let { if (it.first == token) return it.second }
+        val now = HardwareFixes.fix(model, decoder.personal, lookup(token.lowercase(Locale.ROOT)), previousText,
+            suggestSwearWords) { blocked(it) }?.let { capitalised(it) ?: cased(it) }
+        physicalFix = token to now
+        return now
     }
 
     /** A swiped reading ([SwipeReader]'s: the model's lowercase spelling, a contraction such as "I'm", or your own
@@ -645,6 +708,11 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             "fr" to setOf("c", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu"),
             "it" to setOf("c", "d", "l", "m", "n", "s", "t", "v", "un", "all", "dall", "dell", "nell", "sull", "coll",
                 "quest", "quell", "bell", "sant", "tutt", "nessun", "buon"))
+        // Elisions that are also a masculine truncation, which takes no apostrophe ("un amico").
+        private val TRUNCATIONS = mapOf("it" to setOf("un", "nessun", "buon"))
+        // How much cheaper, in nats, the two words apart must be than an elided spelling to drop it
+        // ("un'altro" by 5.25); words of either gender stay under it (the most, "un'ex", by 2.5).
+        private const val TRUNCATION_MARGIN = 3.0
         fun boundary(c: Char?) = c == null || c.isWhitespace() || c in "([{“‘'«‹„¿¡\",;!?—–"
         /** Whether [before] ends in a word with no space after it yet ("up to", "you'll"): next words
          * follow it as if the space were typed, and a next word picked there puts that space in first. */

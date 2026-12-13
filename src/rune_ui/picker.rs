@@ -558,7 +558,7 @@ fn compare_heading(ui: &Ui, p: Paint, language: &str, menus: &mut Vec<El>) -> El
             }
         })
         .build(p.k, menus)
-        .on_press_tx(super::controls::revealing_press(
+        .on_press(super::controls::revealing_press(
             open,
             "picker-language-content".to_owned(),
             Some(format!("option{selected}")),
@@ -1117,7 +1117,11 @@ mod tests {
     }
 
     fn ui_with_installed_model() -> Ui {
-        let settings = AppSettings::default();
+        // Keep the starting model and language independent of the host locale.
+        let settings = AppSettings {
+            transcription: Default::default(),
+            ..AppSettings::default()
+        };
         let mut ui = Ui::with(settings, super::super::Service::Fixture(Vec::new()));
         ui.picker.installed = Some(vec![ui.settings.transcription.model]);
         ui

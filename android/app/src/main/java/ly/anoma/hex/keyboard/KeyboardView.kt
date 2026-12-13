@@ -16,14 +16,15 @@ import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.typing.Suggestion
 import kotlin.math.roundToInt
 
-/** The keyboard's root view: the strip, then the keys or the Hex menu in their place. */
-internal class KeyboardView(context: Context, private val ime: HexKeyboard) : LinearLayout(context), KeyboardSurface {
+/** The keyboard's root view: the strip, then the keys or the Hex menu in their place. [compact] is Labs › Keyboard ›
+ * Hardware keyboard: the strip alone, the keys left out, while a Bluetooth or USB keyboard is attached. */
+internal class KeyboardView(context: Context, private val ime: HexKeyboard, val compact: Boolean = false) : LinearLayout(context), KeyboardSurface {
     /** Labs › Keyboard › Key colors as these keys were built: another choice builds a new view. */
     val paints = KeyPaints(context, ime.feedback.drawnKeyColor)
     private val feedback = LetterFeedback(this, paints)
     /** The rows' height these keys were built at (Settings › Keyboard › Height on this screen). */
     private val size = KeySize.of(resources, ime.feedback.height)
-    private val strip = StripView(context, ime, this)
+    private val strip = StripView(context, ime, this, compact)
     private val previewText = DictationPreviewView(context)
     private val keys = KeyPlaneView(context, ime, this, feedback, size)
     private val menu: SpeechMenu
@@ -57,9 +58,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
         })
         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        if (compact) keys.visibility = GONE
         menu = SpeechMenu(context, ime, strip::title, ::closeMenu).apply { visibility = GONE }
         addView(menu, LayoutParams(-1, keys.menuHeight))
-        status(SpeechPhase.Idle, context.getString(R.string.keyboard_hint_hold))
+        status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
     }
 
     /** Whether these keys are still the size Settings asks for: a new height needs a new view. */
@@ -84,9 +86,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
         strip.inlineSuggestions(unpinned, pinned)
 
     /** Emoji in place of the strip and the keys, the window's height unchanged (Gboard's panel
-     * replaces its toolbar too); ABC brings both back. */
+     * replaces its toolbar too); ABC brings both back. Never in the strip without keys, which has no page for it. */
     fun openEmoji() {
-        if (strip.recording) return
+        if (compact || strip.recording) return
         closeMenu(); ime.engine.clearForDictation()
         strip.visibility = GONE; keys.openEmoji(strip.stripHeight)
     }
@@ -104,7 +106,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard) : Li
         menu.layoutParams = params
     }
     fun openMenu() {
-        if (strip.recording) return
+        if (compact || strip.recording) return
         closeEmoji()
         resizeMenu()
         keys.visibility = GONE; menu.visibility = VISIBLE

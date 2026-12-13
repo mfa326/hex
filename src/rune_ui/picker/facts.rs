@@ -110,13 +110,7 @@ pub(super) fn wait(def: &ModelDefinition) -> Option<f32> {
     if def.streams {
         return Some(0.0);
     }
-    let factor: f32 = def
-        .realtime
-        .trim_start_matches('~')
-        .strip_suffix('x')?
-        .parse()
-        .ok()?;
-    (factor > 0.0).then(|| TALK_SECONDS / factor)
+    def.realtime_factor().map(|factor| TALK_SECONDS / factor)
 }
 
 /// The wait in whole seconds as people feel it: none, under a second, or
@@ -135,8 +129,8 @@ pub(super) fn wait_label(def: &ModelDefinition) -> String {
     match (wait(def), wait_seconds(def)) {
         (None, _) | (_, None) => "—".into(),
         (Some(0.0), _) => tr("No wait").into(),
-        (Some(seconds), _) if seconds < 1.0 => tr("Under 1 s").into(),
-        (_, Some(seconds)) => tr_fill("{} s", &seconds.to_string()),
+        (Some(seconds), _) if seconds < 1.0 => tr("Under 1s").into(),
+        (_, Some(seconds)) => tr_fill("{}s", &seconds.to_string()),
     }
 }
 
@@ -219,7 +213,7 @@ pub(super) fn blurb(def: &ModelDefinition) -> &'static str {
         M::ParakeetUnifiedEnglish => {
             tr("Writes while you talk, so the text is ready when you let go")
         }
-        M::CohereTranscribe => tr("The fewest wrong words, in 14 languages. A big download"),
+        M::CohereTranscribe => tr("The 14-language Cohere model before Cohere 2.0. A big download"),
         M::CohereTranscribe2 => tr("Cohere 2.0 in 14 languages, with auto-detect and word timing"),
         M::CohereTranscribe2Nano => tr("Smaller, faster Cohere 2.0 in 14 languages"),
         M::WhisperLargeV3Turbo => tr("Almost any language, and it reads your vocabulary"),
@@ -247,16 +241,6 @@ pub(super) fn blurb(def: &ModelDefinition) -> &'static str {
     }
 }
 
-/// A list row's recommendation, and whether it is the one to read first.
-pub(super) fn list_role(entry: &Entry) -> Option<(&'static str, bool)> {
-    Some(match entry.recommendation? {
-        Recommendation::Recommended => (tr("Recommended"), true),
-        Recommendation::MostAccurate => (tr("Fewest wrong words"), false),
-        Recommendation::Fastest => (tr("Fastest"), false),
-        Recommendation::Vocabulary => (tr("Reads your vocabulary"), false),
-    })
-}
-
 /// What a model is best at among `others`, for its eyebrow, with the key
 /// of the compare row that measures the same thing, if one does.
 pub(super) fn role(
@@ -266,7 +250,7 @@ pub(super) fn role(
 ) -> Option<(&'static str, Option<&'static str>)> {
     match entry.recommendation {
         Some(Recommendation::Recommended) => Some((tr("Recommended"), None)),
-        Some(Recommendation::MostAccurate) => Some((tr("Fewest wrong words"), Some("wrong"))),
+        Some(Recommendation::MostAccurate) => Some((tr("Most accurate"), Some("wrong"))),
         Some(Recommendation::Fastest) => Some((tr("Fastest"), Some("wait"))),
         Some(Recommendation::Vocabulary) => Some((tr("Reads your vocabulary"), Some("vocabulary"))),
         None if others.len() > 1
@@ -444,7 +428,7 @@ pub(super) fn row_choose_button(p: Paint, entry: &Entry) -> El {
     if !downloads(entry) {
         return Button::new(tr("Use"))
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(move |ui: &mut Ui, _| choose(ui, &def))
+            .on_press(move |ui: &mut Ui| choose(ui, &def))
             .build_small_push(p.k)
             .key("choose-model");
     }
@@ -463,7 +447,7 @@ pub(super) fn row_choose_button(p: Paint, entry: &Entry) -> El {
                 )
                 .child(text(size).key("label").font(tnum(font)).color(ink))
         })
-        .on_press_tx(move |ui: &mut Ui, _| choose(ui, &def))
+        .on_press(move |ui: &mut Ui| choose(ui, &def))
         .build_small_push(p.k)
         .key("choose-model")
         // A ghost's label lines up with the row's other right edges.

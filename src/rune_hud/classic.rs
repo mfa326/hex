@@ -282,6 +282,13 @@ impl ClassicModel {
                 self.demo_voice = Some(0.0);
             }
             DictationIndicatorEvent::Started => {
+                // The entrance starts fully transparent and eases in. Nothing
+                // of the show itself is late: Rune commits this frame and
+                // draws it into the retained macOS panel at alpha zero before
+                // ordering the panel in (`show_fading` → `refresh_for_reveal_at`
+                // → `warm_frame`), so the first frame the screen gets is this
+                // one, never a stale or blank one. The fade is the entrance,
+                // and it is deliberate.
                 self.demo_voice = None;
                 self.capturing = true;
                 self.editing = false;
@@ -644,7 +651,7 @@ impl DotUniforms {
 
 /// Renders one frame of the classic indicator while Labs › Classic indicator is on.
 pub(super) fn render(compositor: &mut HudCompositor, f: &mut Frame<'_, Hud>, target: Target) {
-    let reduce = f.rt.reduced_motion;
+    let reduce = f.rt.reduced_motion();
     let now = Instant::now();
     let hud = &mut f.rt.state;
     hud.reduce = reduce;

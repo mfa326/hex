@@ -264,49 +264,10 @@ pub enum AudioIn {
     Microphone,
 }
 
-/// How a screen capture's movie is recorded (macOS; elsewhere always compact).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum MovieQuality {
-    #[default]
-    Compact,
-    Full(MovieSize),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MovieSize {
-    pub one_x: bool,
-    pub long_edge: Option<u32>,
-    pub fps: u32,
-    pub quality: u8,
-    pub system_audio: bool,
-}
-
-impl Default for MovieSize {
-    fn default() -> Self {
-        Self {
-            one_x: false,
-            long_edge: None,
-            fps: 60,
-            quality: 70,
-            system_audio: false,
-        }
-    }
-}
-
-impl MovieSize {
-    pub fn long_edge_for(self, points: (f64, f64)) -> Option<u32> {
-        let longest = points.0.max(points.1);
-        let one_x =
-            (self.one_x && longest.is_finite() && longest >= 1.0).then(|| longest.round() as u32);
-        match (one_x, self.long_edge) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
-    }
-}
-
+mod movie;
 mod start;
 mod token;
+pub use movie::{MovieCodec, MovieQuality, MovieSize};
 pub use start::Start;
 pub use token::{OutputBounds, PortalToken};
 
@@ -1087,9 +1048,8 @@ impl SharedCaptureTelemetry {
     }
 
     pub fn finish_active_laser(&self, _ax_point: Option<(f64, f64)>) {
-        if let Some(mut laser) = unpoison(&self.active_laser).take()
-            && !laser.pts.is_empty()
-        {
+        let laser = unpoison(&self.active_laser).take();
+        if let Some(mut laser) = laser.filter(|laser| !laser.pts.is_empty()) {
             if let Some(last) = laser.pts.as_chunks::<3>().0.last() {
                 let lx = last[0] as f32 / SCALE as f32;
                 let ly = last[1] as f32 / SCALE as f32;
@@ -1111,9 +1071,8 @@ impl SharedCaptureTelemetry {
         *unpoison(&self.drag_start) = None;
         *unpoison(&self.shift_press) = None;
         self.finish_active_laser(None);
-        if let Some(ink) = unpoison(&self.live_ink).take()
-            && is_real_ink(&ink)
-        {
+        let ink = unpoison(&self.live_ink).take();
+        if let Some(ink) = ink.filter(is_real_ink) {
             unpoison(&self.strokes).push(ink);
         }
         let events = std::mem::take(&mut *unpoison(&self.events));
@@ -1256,11 +1215,14 @@ impl SharedCaptureTelemetry {
     }
 
     pub fn ink_snapshot(&self) -> InkSnapshot {
+        let strokes = unpoison(&self.strokes).clone();
+        let live = unpoison(&self.live_ink).clone();
+        let laser = unpoison(&self.active_laser).clone();
         InkSnapshot {
             target: *unpoison(&self.target_frame),
-            strokes: unpoison(&self.strokes).clone(),
-            live: unpoison(&self.live_ink).clone(),
-            laser: unpoison(&self.active_laser).clone(),
+            strokes,
+            live,
+            laser,
             glow: self.start_glow.load(Ordering::Acquire),
         }
     }
@@ -1354,9 +1316,8 @@ fn track_shift_ink_at(
         }
     } else if !pure_shift && prev_shift_ink {
         telemetry.shift_held.store(false, Ordering::Release);
-        if let Some(stroke) = unpoison(&telemetry.live_ink).take()
-            && is_real_ink(&stroke)
-        {
+        let stroke = unpoison(&telemetry.live_ink).take();
+        if let Some(stroke) = stroke.filter(is_real_ink) {
             unpoison(&telemetry.strokes).push(stroke);
             let _ = telemetry.ui_sender.try_send(Event::RequestSnapshot);
         }
@@ -2087,7 +2048,7 @@ mod tests {
         let frames = recording.frames;
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].t_ms, 42);
-        assert_eq!(frames[0].rgba, vec![1, 2, 3, 255]);
+        assert_eq!(frames[0].rgba.as_slice(), &[1, 2, 3, 255]);
         assert_eq!(
             recording.video.and_then(Movie::wait),
             Some((path.clone(), 120))
@@ -2796,5 +2757,43 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn ending_a_stroke_releases_live_ink_before_it_waits_on_strokes() {
+        let telemetry = session(800.0, 600.0);
+        telemetry.track_ink_at(0, (100.0, 100.0), true);
+        telemetry.track_ink_at(16, (200.0, 160.0), true);
+        telemetry.track_ink_at(32, (300.0, 220.0), true);
+        assert!(
+            unpoison(&telemetry.live_ink)
+                .as_ref()
+                .is_some_and(is_real_ink)
+        );
+
+        // Hold `strokes` as the overlay does while it snapshots; the input
+        // thread ending the stroke must free `live_ink` before waiting.
+        let strokes = unpoison(&telemetry.strokes);
+        let input = Arc::clone(&telemetry);
+        let ender = thread::spawn(move || input.track_ink_at(48, (300.0, 220.0), false));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let freed = loop {
+            if let Ok(live) = telemetry.live_ink.try_lock()
+                && live.is_none()
+            {
+                break true;
+            }
+            if Instant::now() > deadline {
+                break false;
+            }
+            thread::yield_now();
+        };
+        drop(strokes);
+        ender.join().unwrap();
+        assert!(
+            freed,
+            "ending a stroke held live_ink while waiting on strokes"
+        );
+        assert_eq!(unpoison(&telemetry.strokes).len(), 1);
     }
 }

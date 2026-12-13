@@ -387,7 +387,7 @@ pub(super) fn quiet_action(
                         .group_color(hovered)
                 }))
         })
-        .on_press_tx(press);
+        .on_press(press);
     if let Some(open) = open {
         button = button.expanded(open);
     }
@@ -510,7 +510,7 @@ pub(super) fn fit_scroll_body(k: &rune_kit::Kit, key: &str, content: El) -> El {
 }
 
 /// The bar every scrolling body in a list-and-detail pane draws.
-fn scroll_style(k: &rune_kit::Kit) -> rune_kit::ScrollBarStyle {
+pub(super) fn scroll_style(k: &rune_kit::Kit) -> rune_kit::ScrollBarStyle {
     // Hidden at rest whatever the system preference. It shows while the
     // body scrolls and while the pointer is over the body, so a pointer
     // without a wheel still finds a thumb to drag (#1209).
