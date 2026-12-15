@@ -202,7 +202,17 @@ define_features! {
     Screenshots => labs(screenshots), "screenshots", Annotate, Everyone, MACOS, 20261104, extra: [
         "screenshots.hotkey",
         "screenshots.record_hotkey",
+        "screenshots.text_hotkey",
         "screenshots.folder",
+        "screenshots.format",
+        "screenshots.jpeg_quality",
+        "screenshots.freeze_screen",
+        "screenshots.timer_seconds",
+        "screenshots.window_wallpaper",
+        "screenshots.window_padding",
+        "screenshots.window_shadow",
+        "screenshots.copy_only",
+        "screenshots.image_1x",
         "screenshots.scale_to_1x",
         "screenshots.max_resolution",
         "screenshots.frame_rate",
@@ -282,10 +292,10 @@ define_features! {
     SpeakerDiarization => labs(speaker_diarization), "speaker-diarization", Meetings, Everyone, EVERY, 20261210;
     CompositorShortcuts => labs(compositor_shortcuts), "compositor-shortcuts", Shortcuts, Everyone, LINUX, 20261210;
     OnlyMyLanguages => labs(only_my_languages), "only-my-languages", Models, Everyone, EVERY, 20261210, extra: ["labs.auto_languages"];
-    SettingsRows => labs(settings_rows), "settings-rows", Dictation, Everyone, EVERY, 20261214, extra: ["labs.settings_rows_icons", "labs.settings_rows_agents_done"];
-    SidebarSearch => labs(sidebar_search), "sidebar-search", Dictation, Everyone, EVERY, 20261214;
+    NewSettingsWindow => labs(new_settings_window), "new-settings-window", Dictation, Everyone, EVERY, 20261214, extra: ["labs.new_settings_window_icons", "labs.new_settings_window_agents_done"];
     ToggleStopImmediately => labs(toggle_stop_immediately), "toggle-stop-immediately", Dictation, Everyone, MACOS, 20261214;
     MeetingExcludeDictation => labs(meeting_exclude_dictation), "meeting-exclude-dictation", Meetings, Everyone, MACOS, 20261214;
+    Translate => labs(translate), "translate", Output, Dev, MACOS, 20261214, extra: ["translate_hotkey", "translate_target", "translate_speak"];
 }
 
 impl Feature {
@@ -297,6 +307,18 @@ impl Feature {
     /// The group Labs lists it under. Every feature picks one.
     pub const fn group(self) -> Group {
         self.descriptor().group
+    }
+
+    /// Dev groups the screenshot controls without rewriting stable preferences.
+    pub(crate) fn card_owner(self) -> Self {
+        match self {
+            Self::UnifiedCapture | Self::ScreenshotAutoClose
+                if crate::dev_build::is_dev_build() =>
+            {
+                Self::Screenshots
+            }
+            _ => self,
+        }
     }
 
     /// The day it joined Labs, as `yyyymmdd`. Labs marks the newest as New.
@@ -344,6 +366,7 @@ impl Feature {
     pub fn on_this_os(self) -> bool {
         match self {
             Self::KeyboardModelSwitching => crate::keyboard_input_sources::available(),
+            Self::Translate => crate::translate::available() && Os::CURRENT == Os::Macos,
             Self::AnnotateReplay => {
                 #[cfg(hex_capture)]
                 {
@@ -395,6 +418,7 @@ impl Feature {
             Self::StandaloneSpecialKeys => settings.repair_special_keys(),
             Self::SectionKeyAlone => settings.repair_section_key(),
             Self::MicrophoneKeyAlone => settings.repair_microphone_key(),
+            Self::Translate => settings.repair_translate_hotkey(),
             _ => {}
         }
     }

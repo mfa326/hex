@@ -636,10 +636,17 @@ pub fn screenshot_auto_close() -> bool {
 
 /// Labs › Unified capture: one capture bar for screenshots and recordings,
 /// a finer crosshair, Shift to annotate, and a Trash target for cards (macOS).
-/// Needs Labs › Screenshots, which owns the picker, shortcuts, and cards.
+/// Needs Labs › Screenshots, which owns the picker, shortcuts, and cards; a
+/// dev build carries it with Screenshots alone, while a stable build keeps its
+/// saved switch independent.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn unified_capture() -> bool {
-    feature_on(Feature::UnifiedCapture) && screenshots()
+    screenshots() && unified_picker(feature_on(Feature::UnifiedCapture))
+}
+
+/// The picker and its shortcut must agree without changing the stable preference.
+pub(crate) fn unified_picker(saved: bool) -> bool {
+    saved || crate::dev_build::is_dev_build()
 }
 
 /// Annotate's rolling 15 s display replay buffer (`SCClipBufferingOutput`,
@@ -800,6 +807,14 @@ pub fn signature_text() -> String {
 pub fn signature_same_line() -> bool {
     ensure_loaded();
     SIGNATURE_SAME_LINE.load(Ordering::Acquire)
+}
+
+/// Labs › Translate: whether the translate gate is on for this process
+/// (macOS, where Translate is available; read by the translation runtime and
+/// shortcut capture).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn translate() -> bool {
+    feature_on(Feature::Translate)
 }
 
 /// Labs › Clipboard phrase: a spoken phrase inside a normal dictation becomes

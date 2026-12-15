@@ -74,6 +74,7 @@ mod sound_server;
 mod speaker_diarization;
 mod speaker_names;
 mod start_in_menu_bar;
+mod stills;
 mod strings;
 mod style;
 mod text_language;
@@ -81,6 +82,7 @@ mod tiny_asr;
 mod toggle_stop_immediately;
 mod traditional_chinese;
 mod transcript_edits;
+mod translate_lab;
 mod turkish;
 mod unified_capture;
 mod vocabulary_spellings;
@@ -366,6 +368,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(menu::TRANSLATIONS)
         .chain(history::TRANSLATIONS)
         .chain(screenshots::TRANSLATIONS)
+        .chain(stills::TRANSLATIONS)
         .chain(unified_capture::TRANSLATIONS)
         .chain(routing::TRANSLATIONS)
         .chain(chinese_output::TRANSLATIONS)
@@ -401,6 +404,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(sound_server::TRANSLATIONS)
         .chain(toggle_stop_immediately::TRANSLATIONS)
         .chain(hide_unanswered_invites::TRANSLATIONS)
+        .chain(translate_lab::TRANSLATIONS)
 }
 
 #[cfg(test)]
@@ -721,9 +725,14 @@ mod tests {
         include_str!("../rune_ui/labs/clipboard_phrase.rs"),
         include_str!("../rune_ui/labs/hud_height.rs"),
         include_str!("../rune_ui/labs/screenshots.rs"),
+        include_str!("../rune_ui/labs/screenshots/stills.rs"),
         include_str!("../rune_ui/labs/signature.rs"),
         include_str!("../rune_ui/labs/store.rs"),
         include_str!("../rune_ui/labs/stop_phrase.rs"),
+        include_str!("../rune_ui/labs/translate.rs"),
+        include_str!("../rune_ui/translate.rs"),
+        include_str!("../rune_ui/translate/view.rs"),
+        include_str!("../translate/session.rs"),
         include_str!("../rune_ui/labs/voice_prompt.rs"),
         include_str!("../rune_ui/linux_host.rs"),
         include_str!("../rune_ui/list_detail.rs"),

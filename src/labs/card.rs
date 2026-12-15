@@ -132,10 +132,10 @@ impl Feature {
             Self::ShortcutPicksMode => "Each shortcut picks a mode",
             Self::HistoryActions => "History actions",
             Self::OnlyMyLanguages => "Only my languages",
-            Self::SettingsRows => "New settings layout",
-            Self::SidebarSearch => "Inline settings search in sidebar",
+            Self::NewSettingsWindow => "New settings window",
             Self::ToggleStopImmediately => "Stop immediately in Toggle mode",
             Self::MeetingExcludeDictation => "Leave dictation out of meetings",
+            Self::Translate => "Translate",
         }
     }
 
@@ -507,11 +507,8 @@ impl Feature {
             Self::OnlyMyLanguages => {
                 "On Auto, transcribe only in the languages you choose, so a short clip never comes out in a language you don't speak"
             }
-            Self::SettingsRows => {
+            Self::NewSettingsWindow => {
                 "Flat groups, plainer names and one-click controls in every settings view"
-            }
-            Self::SidebarSearch => {
-                "Type in the sidebar to search every setting. Results replace the sidebar until you clear them"
             }
             Self::ToggleStopImmediately => {
                 "Stop listening when you press the shortcut again. Text can appear sooner, but pressing too early can cut off your last word."
@@ -519,6 +516,7 @@ impl Feature {
             Self::MeetingExcludeDictation => {
                 "While a meeting records, Hex leaves your microphone out of it while you dictate. The call's audio keeps recording."
             }
+            Self::Translate => "Translate your speech into another language.",
         }
     }
 }

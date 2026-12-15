@@ -25,6 +25,7 @@ pub(super) fn entries(
     let sections: &'static [&'static [(&'static str, &'static str)]] = match language {
         Language::French => &[
             FRENCH,
+            super::stills::FRENCH,
             super::agents::FRENCH,
             super::agent_card::FRENCH,
             super::signature::FRENCH,
@@ -84,9 +85,11 @@ pub(super) fn entries(
             super::cleanup_language::FRENCH,
             super::settings::FRENCH,
             super::sound_server::FRENCH,
+            super::translate_lab::FRENCH,
         ],
         Language::Portuguese => &[
             PORTUGUESE,
+            super::stills::PORTUGUESE,
             super::agents::PORTUGUESE,
             super::agent_card::PORTUGUESE,
             super::signature::PORTUGUESE,
@@ -146,9 +149,11 @@ pub(super) fn entries(
             super::cleanup_language::PORTUGUESE,
             super::settings::PORTUGUESE,
             super::sound_server::PORTUGUESE,
+            super::translate_lab::PORTUGUESE,
         ],
         Language::Russian => &[
             RUSSIAN,
+            super::stills::RUSSIAN,
             super::agents::RUSSIAN,
             super::agent_card::RUSSIAN,
             super::signature::RUSSIAN,
@@ -208,9 +213,11 @@ pub(super) fn entries(
             super::cleanup_language::RUSSIAN,
             super::settings::RUSSIAN,
             super::sound_server::RUSSIAN,
+            super::translate_lab::RUSSIAN,
         ],
         Language::Hungarian => &[
             HUNGARIAN,
+            super::stills::HUNGARIAN,
             super::agents::HUNGARIAN,
             super::agent_card::HUNGARIAN,
             super::signature::HUNGARIAN,
@@ -270,9 +277,11 @@ pub(super) fn entries(
             super::cleanup_language::HUNGARIAN,
             super::settings::HUNGARIAN,
             super::sound_server::HUNGARIAN,
+            super::translate_lab::HUNGARIAN,
         ],
         Language::Turkish => &[
             TURKISH,
+            super::stills::TURKISH,
             super::agents::TURKISH,
             super::agent_card::TURKISH,
             super::signature::TURKISH,
@@ -332,6 +341,7 @@ pub(super) fn entries(
             super::cleanup_language::TURKISH,
             super::settings::TURKISH,
             super::sound_server::TURKISH,
+            super::translate_lab::TURKISH,
         ],
     };
 
@@ -352,6 +362,7 @@ pub(super) fn merged(
 /// Columns: Polish, Chinese (Simplified), Japanese, German, Spanish, Ukrainian.
 #[rustfmt::skip]
 pub(super) const TRANSLATIONS: &[(&str, [&str; 6])] = &[
+    ("Redact", ["Zaczernij", "遮盖", "黒塗り", "Schwärzen", "Censurar", "Зачорнити"]),
     ("Scale Retina to 1x", ["Skaluj Retina do 1x", "将 Retina 缩放到 1x", "Retina を 1x に縮小", "Retina auf 1x skalieren", "Escalar Retina a 1x", "Масштабувати Retina до 1x"]),
     ("Max resolution", ["Maks. rozdzielczość", "最大分辨率", "最大解像度", "Max. Auflösung", "Resolución máxima", "Макс. роздільність"]),
     ("Frame rate", ["Liczba klatek", "帧率", "フレームレート", "Bildrate", "Fotogramas por segundo", "Частота кадрів"]),
@@ -386,6 +397,7 @@ pub(super) const TRANSLATIONS: &[(&str, [&str; 6])] = &[
 
 #[rustfmt::skip]
 pub(super) const FRENCH: &[(&str, &str)] = &[
+    ("Redact", "Caviarder"),
     ("Scale Retina to 1x", "Ramener Retina à 1x"),
     ("Max resolution", "Résolution max."),
     ("Frame rate", "Fréquence d’images"),
@@ -421,6 +433,7 @@ pub(super) const FRENCH: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 pub(super) const PORTUGUESE: &[(&str, &str)] = &[
+    ("Redact", "Ocultar"),
     ("Scale Retina to 1x", "Reduzir Retina para 1x"),
     ("Max resolution", "Resolução máxima"),
     ("Frame rate", "Taxa de quadros"),
@@ -456,6 +469,7 @@ pub(super) const PORTUGUESE: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 pub(super) const RUSSIAN: &[(&str, &str)] = &[
+    ("Redact", "Закрасить"),
     ("Scale Retina to 1x", "Масштабировать Retina до 1x"),
     ("Max resolution", "Макс. разрешение"),
     ("Frame rate", "Частота кадров"),
@@ -492,6 +506,7 @@ pub(super) const RUSSIAN: &[(&str, &str)] = &[
 /// Hungarian, for the strings above.
 #[rustfmt::skip]
 pub(super) const HUNGARIAN: &[(&str, &str)] = &[
+    ("Redact", "Kitakarás"),
     ("Scale Retina to 1x", "Retina méretezése 1x-re"),
     ("Max resolution", "Max. felbontás"),
     ("Frame rate", "Képsebesség"),
@@ -527,6 +542,7 @@ pub(super) const HUNGARIAN: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 pub(super) const TURKISH: &[(&str, &str)] = &[
+    ("Redact", "Karart"),
     ("Scale Retina to 1x", "Retina'yı 1x'e ölçekle"),
     ("Max resolution", "En yüksek çözünürlük"),
     ("Frame rate", "Kare hızı"),

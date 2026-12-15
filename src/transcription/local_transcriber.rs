@@ -804,12 +804,19 @@ impl LocalTranscriber {
     }
 
     /// Brings an idle model's weights back before audio arrives, as loading
-    /// does; a model that ran recently is already warm.
+    /// does; a model that ran recently is already warm. On a discrete GPU
+    /// "recently" is a few seconds, since the GPU itself may have suspended;
+    /// a recording re-sends its prewarm every few seconds, so a long one
+    /// keeps that GPU awake until release (#4045).
     pub(crate) fn prewarm(&mut self) -> Result<()> {
         let Some(gguf) = self.gguf() else {
             return Ok(());
         };
-        if gguf.session.ran_recently() {
+        let discrete_gpu = gguf
+            .gpu
+            .as_ref()
+            .is_some_and(|gpu| matches!(gpu.device_type, transcribe_cpp::DeviceType::Gpu));
+        if gguf.session.ran_recently(discrete_gpu) {
             return Ok(());
         }
         let started = Instant::now();
