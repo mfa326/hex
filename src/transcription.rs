@@ -30,6 +30,7 @@ pub(crate) mod model_details;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) mod model_swap;
 pub(crate) mod models;
+pub(crate) mod noisy_speech;
 pub(crate) mod other_model;
 pub(crate) mod pause_segmenter;
 pub(crate) mod pieces;

@@ -62,6 +62,7 @@ pub(crate) mod finished_events;
 pub(crate) mod generator;
 #[cfg(target_os = "macos")]
 pub(crate) mod import;
+pub mod import_request;
 mod language;
 #[cfg(any(target_os = "windows", test))]
 mod loopback_route;
@@ -69,6 +70,7 @@ mod markdown;
 pub(crate) mod mcp;
 mod notes;
 mod notes_file;
+pub(crate) mod pause;
 pub mod query;
 pub mod radar;
 mod recording;
@@ -87,6 +89,7 @@ mod warning;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod watcher;
 mod write;
+pub(crate) use capture::set_microphone_muted;
 pub use capture::{TrackActivity, microphone_muted, track_activity, track_levels};
 #[cfg(all(debug_assertions, target_os = "macos"))]
 pub use chapters::chapters_file;
@@ -105,6 +108,7 @@ pub use markdown::{
 pub use notes::{MeetingNotes, display_title, notes_in_progress, notes_wanted, spawn_summary};
 #[cfg(all(debug_assertions, target_os = "macos"))]
 pub use notes::{summarize, summarize_file};
+pub use pause::recording_paused;
 pub use radar::playback_muted;
 pub use recording::recording;
 #[cfg(test)]
@@ -222,8 +226,9 @@ pub enum MeetingRequest {
     Toggle,
     /// Regenerate Apple Intelligence notes for a completed meeting.
     Summarize(String),
-    /// Import a local audio file as a meeting (macOS; Labs › Import audio).
-    Import(PathBuf),
+    /// Import a local audio file as a meeting (macOS; Meetings › Import
+    /// audio…, or `hex meetings import`).
+    Import(import_request::ImportRequest),
     /// Delete selected lines from a saved meeting's transcript
     /// (Labs › Delete transcript lines).
     DeleteTranscript {
@@ -494,7 +499,6 @@ pub fn record(
     let created_at_ms = now_ms();
     let id = format!("{created_at_ms}-{}", std::process::id());
     let meeting_dir = root()?.join(&id);
-    let _carryover = speakers::CarryoverScope(meeting_dir.clone());
     fs::create_dir_all(&meeting_dir).wrap_err("could not create meeting directory")?;
     set_owner_only(&meeting_dir, true)?;
     let _active = ActiveMeeting::acquire(&meeting_dir)?;
@@ -717,12 +721,11 @@ pub fn record(
             updates.as_ref(),
         )?;
 
-        let rolling = rolling.finish();
         match transcribe(
             &meeting_dir,
             &mut manifest,
             &transcription_selection,
-            rolling,
+            Some(rolling),
         ) {
             Ok(()) => manifest.status = MeetingStatus::Complete,
             Err(error) if crate::desktop::process_exit::quitting() => {
@@ -928,24 +931,38 @@ fn transcribe(
     directory: &Path,
     manifest: &mut MeetingManifest,
     selection: &crate::transcription::models::TranscriptionSelection,
-    rolling: Option<transcript::RollingOutcome>,
+    rolling: Option<transcript::Rolling>,
 ) -> Result<()> {
+    let started = Instant::now();
+    let (rolling, live_names) = rolling.and_then(transcript::Rolling::finish).unzip();
+    let drained = Instant::now();
     let final_transcript = transcript::transcribe_timed(directory, manifest, selection, rolling)?;
     manifest.echo_suppressed_utterances = final_transcript.echo_suppressed;
     manifest.warnings = final_transcript.warnings;
     // Labs › Speaker names: the lines and the manifest's table, from what
     // the speaker reader saved beside the recording.
+    let transcribed = Instant::now();
     let transcript = speakers::name_transcript_timed(
         directory,
         manifest,
         final_transcript.entries,
         &final_transcript.words,
+        live_names,
     );
+    let named = Instant::now();
     // Transcription takes a while; the headings use a rename made meanwhile.
     keep_rename(directory, manifest);
     publish_transcript_files(directory, manifest, &transcript)?;
     export_final_markdown(manifest, &transcript);
     let _ = fs::remove_file(directory.join(FINAL_PENDING_FILE));
+    tracing::info!(
+        meeting = manifest.id,
+        drain_ms = (drained - started).as_millis() as u64,
+        transcript_ms = (transcribed - drained).as_millis() as u64,
+        speakers_ms = (named - transcribed).as_millis() as u64,
+        publish_ms = named.elapsed().as_millis() as u64,
+        "finalized meeting transcript"
+    );
     Ok(())
 }
 

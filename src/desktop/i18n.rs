@@ -18,6 +18,7 @@ mod airpods_stereo;
 mod backup_microphone;
 mod bluetooth_warm;
 mod calls;
+mod capture_unification;
 mod chinese_output;
 mod classic_indicator;
 mod cleanup;
@@ -37,14 +38,18 @@ mod history_actions;
 mod horizon_typing;
 mod hud_height;
 mod hungarian;
+mod italian;
 mod labs;
 mod last_session;
+mod local_ocr;
 mod meet_app;
 mod meeting_audio_source;
 mod meeting_events;
 mod meeting_exclude_dictation;
+mod meeting_import_cli;
 mod meeting_menu_bar_timer;
 mod meeting_mute;
+mod meeting_pause;
 mod meeting_radar;
 mod meeting_retranscribe;
 mod meeting_shortcut;
@@ -59,15 +64,20 @@ mod only_my_languages;
 mod paste_dictation_audio;
 mod paste_inspector;
 mod portuguese;
+mod recording_editor;
+mod recording_hud;
 mod rise_and_fall;
 mod routing;
 mod russian;
+mod screenshot_workflow;
 mod screenshots;
 mod settings;
 mod settings_rows;
 mod settings_search;
 mod shortcut_paste;
 mod shortcut_picks_mode;
+mod shortcut_screens;
+mod shortcuts;
 mod signature;
 mod sound_alike_vocabulary;
 mod sound_server;
@@ -89,6 +99,7 @@ mod vocabulary_spellings;
 mod voice_isolation;
 mod voice_remote;
 mod window_refresh;
+mod windows_proxy_sign_in;
 
 #[cfg(test)]
 pub(crate) use clock::set_test_hour_cycle;
@@ -100,8 +111,8 @@ pub(crate) type LanguageChoice = (Option<&'static str>, &'static str);
 
 /// The selectable interface languages: persisted code and native name. The
 /// leading `None` entry follows the system display language. Português
-/// (Brasil), Français, 繁體中文, Русский, Magyar, and Türkçe have not had a
-/// native speaker's review yet.
+/// (Brasil), Français, 繁體中文, Русский, Magyar, Türkçe, and Italiano have not
+/// had a native speaker's review yet.
 pub(crate) const LANGUAGE_CHOICES: &[LanguageChoice] = &[
     (None, "System"),
     (Some("en"), "English"),
@@ -117,6 +128,7 @@ pub(crate) const LANGUAGE_CHOICES: &[LanguageChoice] = &[
     (Some("ru"), "Русский"),
     (Some("hu"), "Magyar"),
     (Some("tr"), "Türkçe"),
+    (Some("it"), "Italiano"),
 ];
 
 /// [`LANGUAGE_CHOICES`] in the order the select offers them: System first,
@@ -172,10 +184,12 @@ const RUSSIAN_COLUMN: u8 = 9;
 const HUNGARIAN_COLUMN: u8 = 10;
 /// Turkish, kept in its own table ([`turkish::TRANSLATIONS`]).
 const TURKISH_COLUMN: u8 = 11;
+/// Italian, kept in its own tables ([`italian::table`]).
+const ITALIAN_COLUMN: u8 = 12;
 
 /// The column for a persisted code; `pt` (any Portuguese system language)
 /// is Brazilian Portuguese, `fr` any French one, `ru` any Russian one, `hu`
-/// any Hungarian one, and `tr` any Turkish one.
+/// any Hungarian one, `tr` any Turkish one, and `it` any Italian one.
 fn column_for_code(code: &str) -> u8 {
     match code {
         "pl" => 0,
@@ -190,6 +204,7 @@ fn column_for_code(code: &str) -> u8 {
         "ru" => RUSSIAN_COLUMN,
         "hu" => HUNGARIAN_COLUMN,
         "tr" => TURKISH_COLUMN,
+        "it" => ITALIAN_COLUMN,
         _ => ENGLISH,
     }
 }
@@ -274,6 +289,7 @@ pub(crate) fn tr(english: &str) -> &str {
         RUSSIAN_COLUMN => russian::table(),
         HUNGARIAN_COLUMN => hungarian::table(),
         TURKISH_COLUMN => turkish::table(),
+        ITALIAN_COLUMN => italian::table(),
         _ => &tables()[column as usize],
     };
     table.get(english).copied().unwrap_or(english)
@@ -341,70 +357,84 @@ fn tables() -> &'static [HashMap<&'static str, &'static str>; 6] {
 /// Annotate Agents rows.
 pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str, [&'static str; 6])>
 {
-    TRANSLATIONS
-        .iter()
-        .chain(meetings::TRANSLATIONS)
-        .chain(labs::TRANSLATIONS)
-        .chain(meeting_audio_source::TRANSLATIONS)
-        .chain(meeting_menu_bar_timer::TRANSLATIONS)
-        .chain(dictation_menu::TRANSLATIONS)
-        .chain(meeting_mute::TRANSLATIONS)
-        .chain(meeting_exclude_dictation::TRANSLATIONS)
-        .chain(meeting_radar::TRANSLATIONS)
-        .chain(meeting_shortcut::TRANSLATIONS)
-        .chain(confirm_cancel::TRANSLATIONS)
-        .chain(middle_mouse::TRANSLATIONS)
-        .chain(shortcut_paste::TRANSLATIONS)
-        .chain(paste_inspector::TRANSLATIONS)
-        .chain(last_session::TRANSLATIONS)
-        .chain(speaker_names::TRANSLATIONS)
-        .chain(style::TRANSLATIONS)
-        .chain(signature::TRANSLATIONS)
-        .chain(clipboard_phrase::TRANSLATIONS)
-        .chain(agents::TRANSLATIONS)
-        .chain(agent_card::TRANSLATIONS)
-        .chain(failures::TRANSLATIONS)
-        .chain(onboarding::TRANSLATIONS)
-        .chain(menu::TRANSLATIONS)
-        .chain(history::TRANSLATIONS)
-        .chain(screenshots::TRANSLATIONS)
-        .chain(stills::TRANSLATIONS)
-        .chain(unified_capture::TRANSLATIONS)
-        .chain(routing::TRANSLATIONS)
-        .chain(chinese_output::TRANSLATIONS)
-        .chain(cohere_v2::TRANSLATIONS)
-        .chain(tiny_asr::TRANSLATIONS)
-        .chain(classic_indicator::TRANSLATIONS)
-        .chain(meet_app::TRANSLATIONS)
-        .chain(bluetooth_warm::TRANSLATIONS)
-        .chain(dictation_mic::TRANSLATIONS)
-        .chain(backup_microphone::TRANSLATIONS)
-        .chain(airpods_direct::TRANSLATIONS)
-        .chain(airpods_stereo::TRANSLATIONS)
-        .chain(meeting_events::TRANSLATIONS)
-        .chain(meeting_tags::TRANSLATIONS)
-        .chain(meeting_retranscribe::TRANSLATIONS)
-        .chain(rise_and_fall::TRANSLATIONS)
-        .chain(voice_remote::TRANSLATIONS)
-        .chain(window_refresh::TRANSLATIONS)
-        .chain(horizon_typing::TRANSLATIONS)
-        .chain(paste_dictation_audio::TRANSLATIONS)
-        .chain(vocabulary_spellings::TRANSLATIONS)
-        .chain(sound_alike_vocabulary::TRANSLATIONS)
-        .chain(only_my_languages::TRANSLATIONS)
-        .chain(settings_rows::TRANSLATIONS)
-        .chain(shortcut_picks_mode::TRANSLATIONS)
-        .chain(compositor_shortcuts::TRANSLATIONS)
-        .chain(history_actions::TRANSLATIONS)
-        .chain(start_in_menu_bar::TRANSLATIONS)
-        .chain(speaker_diarization::TRANSLATIONS)
-        .chain(cleanup_language::TRANSLATIONS)
-        .chain(settings::TRANSLATIONS)
-        .chain(settings_search::TRANSLATIONS)
-        .chain(sound_server::TRANSLATIONS)
-        .chain(toggle_stop_immediately::TRANSLATIONS)
-        .chain(hide_unanswered_invites::TRANSLATIONS)
-        .chain(translate_lab::TRANSLATIONS)
+    // One flat list of tables: a `.chain` per table nests an iterator type
+    // per table, which overflows the compiler's query depth.
+    const TABLES: &[&[(&str, [&str; 6])]] = &[
+        TRANSLATIONS,
+        meetings::TRANSLATIONS,
+        labs::TRANSLATIONS,
+        meeting_audio_source::TRANSLATIONS,
+        meeting_menu_bar_timer::TRANSLATIONS,
+        dictation_menu::TRANSLATIONS,
+        meeting_mute::TRANSLATIONS,
+        meeting_pause::TRANSLATIONS,
+        meeting_import_cli::TRANSLATIONS,
+        meeting_exclude_dictation::TRANSLATIONS,
+        windows_proxy_sign_in::TRANSLATIONS,
+        meeting_radar::TRANSLATIONS,
+        meeting_shortcut::TRANSLATIONS,
+        confirm_cancel::TRANSLATIONS,
+        middle_mouse::TRANSLATIONS,
+        shortcut_paste::TRANSLATIONS,
+        paste_inspector::TRANSLATIONS,
+        last_session::TRANSLATIONS,
+        speaker_names::TRANSLATIONS,
+        style::TRANSLATIONS,
+        signature::TRANSLATIONS,
+        clipboard_phrase::TRANSLATIONS,
+        agents::TRANSLATIONS,
+        agent_card::TRANSLATIONS,
+        failures::TRANSLATIONS,
+        onboarding::TRANSLATIONS,
+        menu::TRANSLATIONS,
+        history::TRANSLATIONS,
+        screenshot_workflow::TRANSLATIONS,
+        recording_editor::TRANSLATIONS,
+        screenshots::TRANSLATIONS,
+        stills::TRANSLATIONS,
+        capture_unification::TRANSLATIONS,
+        unified_capture::TRANSLATIONS,
+        routing::TRANSLATIONS,
+        chinese_output::TRANSLATIONS,
+        cohere_v2::TRANSLATIONS,
+        tiny_asr::TRANSLATIONS,
+        classic_indicator::TRANSLATIONS,
+        meet_app::TRANSLATIONS,
+        bluetooth_warm::TRANSLATIONS,
+        dictation_mic::TRANSLATIONS,
+        backup_microphone::TRANSLATIONS,
+        airpods_direct::TRANSLATIONS,
+        airpods_stereo::TRANSLATIONS,
+        meeting_events::TRANSLATIONS,
+        meeting_tags::TRANSLATIONS,
+        meeting_retranscribe::TRANSLATIONS,
+        rise_and_fall::TRANSLATIONS,
+        voice_remote::TRANSLATIONS,
+        window_refresh::TRANSLATIONS,
+        horizon_typing::TRANSLATIONS,
+        paste_dictation_audio::TRANSLATIONS,
+        vocabulary_spellings::TRANSLATIONS,
+        sound_alike_vocabulary::TRANSLATIONS,
+        only_my_languages::TRANSLATIONS,
+        settings_rows::TRANSLATIONS,
+        shortcut_picks_mode::TRANSLATIONS,
+        shortcut_screens::TRANSLATIONS,
+        shortcuts::TRANSLATIONS,
+        compositor_shortcuts::TRANSLATIONS,
+        history_actions::TRANSLATIONS,
+        start_in_menu_bar::TRANSLATIONS,
+        speaker_diarization::TRANSLATIONS,
+        cleanup_language::TRANSLATIONS,
+        settings::TRANSLATIONS,
+        settings_search::TRANSLATIONS,
+        sound_server::TRANSLATIONS,
+        toggle_stop_immediately::TRANSLATIONS,
+        hide_unanswered_invites::TRANSLATIONS,
+        translate_lab::TRANSLATIONS,
+        local_ocr::TRANSLATIONS,
+        recording_hud::TRANSLATIONS,
+    ];
+    TABLES.iter().flat_map(|table| table.iter())
 }
 
 #[cfg(test)]
@@ -450,6 +480,13 @@ mod tests {
         );
         assert_eq!(column_for_code("tr"), super::TURKISH_COLUMN);
         assert!(LANGUAGE_CHOICES.contains(&(Some("tr"), "Türkçe")));
+        assert_eq!(column_for_language_tag("it-IT"), super::ITALIAN_COLUMN);
+        assert_eq!(
+            column_for_language_tag("it_CH.UTF-8"),
+            super::ITALIAN_COLUMN
+        );
+        assert_eq!(column_for_code("it"), super::ITALIAN_COLUMN);
+        assert!(LANGUAGE_CHOICES.contains(&(Some("it"), "Italiano")));
     }
 
     #[test]
@@ -553,6 +590,15 @@ mod tests {
     }
 
     #[test]
+    fn italian_translates_with_its_column() {
+        super::set_current(super::ITALIAN_COLUMN);
+        assert_eq!(super::tr("Don't switch"), "Non cambiare");
+        assert_eq!(super::tr_fill("Remove {}?", "x"), "Rimuovere x?");
+        super::set_current(super::ENGLISH);
+        assert_eq!(super::tr("Don't switch"), "Don't switch");
+    }
+
+    #[test]
     fn portuguese_translates_with_its_column() {
         super::set_current(super::PORTUGUESE_COLUMN);
         assert_eq!(super::tr("Labs"), "Labs");
@@ -611,29 +657,31 @@ mod tests {
     fn extra_language_tables() -> [(
         &'static str,
         &'static std::collections::HashMap<&'static str, &'static str>,
-    ); 5] {
+    ); 6] {
         [
             ("French", super::french::table()),
             ("Portuguese", super::portuguese::table()),
             ("Russian", super::russian::table()),
             ("Hungarian", super::hungarian::table()),
             ("Turkish", super::turkish::table()),
+            ("Italian", super::italian::table()),
         ]
     }
 
-    fn extra_language_entries() -> [(&'static str, Vec<(&'static str, &'static str)>); 5] {
+    fn extra_language_entries() -> [(&'static str, Vec<(&'static str, &'static str)>); 6] {
         [
             ("French", super::french::entries().collect()),
             ("Portuguese", super::portuguese::entries().collect()),
             ("Russian", super::russian::entries().collect()),
             ("Hungarian", super::hungarian::entries().collect()),
             ("Turkish", super::turkish::entries().collect()),
+            ("Italian", super::italian::entries().collect()),
         ]
     }
 
     /// Asserts that `english` has a non-empty translation in every supported
     /// non-English language: the 6-column table, French, Portuguese, Russian,
-    /// Hungarian, Turkish, and Traditional Chinese.
+    /// Hungarian, Turkish, Italian, and Traditional Chinese.
     fn assert_every_language(
         six_column: &std::collections::HashMap<&'static str, [&'static str; 6]>,
         english: &str,
@@ -697,6 +745,7 @@ mod tests {
     const SOURCES: &[&str] = &[
         include_str!("activity.rs"),
         include_str!("opencode_catalog.rs"),
+        include_str!("../recognition.rs"),
         include_str!("../rune_ui.rs"),
         include_str!("../rune_ui/activity.rs"),
         include_str!("../rune_ui/agent_card.rs"),
@@ -725,6 +774,9 @@ mod tests {
         include_str!("../rune_ui/labs/clipboard_phrase.rs"),
         include_str!("../rune_ui/labs/hud_height.rs"),
         include_str!("../rune_ui/labs/screenshots.rs"),
+        include_str!("../rune_ui/labs/recording.rs"),
+        include_str!("../rune_ui/labs/screenshots/actions.rs"),
+        include_str!("../rune_ui/labs/screenshots/history.rs"),
         include_str!("../rune_ui/labs/screenshots/stills.rs"),
         include_str!("../rune_ui/labs/signature.rs"),
         include_str!("../rune_ui/labs/store.rs"),
@@ -768,12 +820,22 @@ mod tests {
         include_str!("../rune_ui/onboarding_kit/stories.rs"),
         include_str!("../rune_ui/onboarding_kit/versus.rs"),
         include_str!("../rune_ui/output.rs"),
+        include_str!("../rune_ui/screenshot_history.rs"),
+        include_str!("../rune_ui/screenshot_history/actions.rs"),
+        include_str!("../rune_ui/screenshot_history/view.rs"),
+        include_str!("../rune_ui/screenshot_pin.rs"),
         include_str!("../rune_ui/screenshot_thumbnail.rs"),
         include_str!("../rune_ui/screenshot_thumbnail/files.rs"),
         #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/stack_delete.rs"),
+        #[cfg(hex_capture)]
         include_str!("../rune_ui/screenshot_thumbnail/card.rs"),
         #[cfg(hex_capture)]
-        include_str!("../rune_ui/screenshot_thumbnail/trash_zone.rs"),
+        include_str!("../rune_ui/screenshot_thumbnail/card/actions.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/card/menu.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/card/metadata.rs"),
         #[cfg(hex_capture)]
         include_str!("../rune_ui/captures.rs"),
         #[cfg(hex_capture)]
@@ -782,7 +844,18 @@ mod tests {
         include_str!("../rune_ui/screenshot_thumbnail/editor/layers.rs"),
         #[cfg(hex_capture)]
         include_str!("../rune_ui/screenshot_thumbnail/editor/view.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/editor/recording/shell.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/editor/recording/shell/transport.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/editor/recording/timeline.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/editor/recording/panels.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/screenshot_thumbnail/editor/recording/render.rs"),
         include_str!("../screenshots.rs"),
+        include_str!("../screenshots/ocr.rs"),
         #[cfg(hex_capture)]
         include_str!("../screenshots/toolbar.rs"),
         #[cfg(hex_capture)]
@@ -794,6 +867,18 @@ mod tests {
         include_str!("../rune_ui/platform_settings.rs"),
         #[cfg(hex_capture)]
         include_str!("../rune_ui/scrawl.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture/mod.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture/shortcuts.rs"),
+        #[cfg(all(target_os = "macos", hex_capture))]
+        include_str!("../rune_ui/capture/screenshots.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture/recording.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture/after_capture.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture/annotate.rs"),
         #[cfg(hex_capture)]
         include_str!("../rune_ui/capture_capsule/mod.rs"),
         #[cfg(hex_capture)]
@@ -821,8 +906,51 @@ mod tests {
         #[cfg(hex_capture)]
         include_str!("../rune_ui/capture_capsule/picker/unified.rs"),
         #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/picker/badge_layout.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/picker/unified_bar.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/picker/unified_options.rs"),
+        #[cfg(hex_capture)]
         include_str!("../rune_ui/capture_capsule/toolbar.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/contract.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/host.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/host/bridge.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/host/drawing.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/host/effects.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/icons.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/live.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/live_view.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/menus.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/mod.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/options.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/selection.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/selection/indicators.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/selection/readout.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/setup.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/setup/metrics.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/setup_view.rs"),
+        #[cfg(hex_capture)]
+        include_str!("../rune_ui/capture_capsule/hud/tooltip.rs"),
         include_str!("../rune_ui/settings.rs"),
+        include_str!("../rune_ui/settings/grants.rs"),
         include_str!("../rune_ui/sidebar.rs"),
         include_str!("../rune_ui/sidebar_update.rs"),
         include_str!("../rune_ui/shortcut_mode.rs"),
@@ -1021,6 +1149,139 @@ mod tests {
             .into_iter()
             .flat_map(|style| [style.name(), style.hint()])
         {
+            assert_every_language(&table, english);
+        }
+    }
+
+    /// The Screenshots panes translate each capture choice's name and codec
+    /// hint, which are not literals at the call. Format and codec names such
+    /// as PNG and H.264 stay as they are.
+    #[test]
+    fn every_screenshot_choice_has_every_language() {
+        use crate::app_settings::{
+            ExportSize, MaxResolution, RecordKind, RecordingCodec, RecordingQuality,
+            ScreenshotCorner, ScreenshotDestination, ScreenshotToolbar,
+        };
+        let table: std::collections::HashMap<_, _> = all_translations().copied().collect();
+        let strings = ScreenshotToolbar::ALL
+            .into_iter()
+            .map(ScreenshotToolbar::name)
+            .chain(
+                ScreenshotCorner::ALL
+                    .into_iter()
+                    .map(ScreenshotCorner::name),
+            )
+            .chain(
+                ScreenshotDestination::ALL
+                    .into_iter()
+                    .map(ScreenshotDestination::name),
+            )
+            .chain(RecordKind::ALL.into_iter().map(RecordKind::name))
+            .chain(MaxResolution::ALL.into_iter().map(MaxResolution::name))
+            .chain(
+                RecordingQuality::ALL
+                    .into_iter()
+                    .map(RecordingQuality::name),
+            )
+            .chain(ExportSize::ALL.into_iter().map(ExportSize::name))
+            .chain(RecordingCodec::ALL.into_iter().map(RecordingCodec::hint));
+        for english in strings {
+            assert_every_language(&table, english);
+        }
+    }
+
+    /// Screenshot OCR looks up each result message through Message::key,
+    /// which is not a literal at the call.
+    #[test]
+    fn every_ocr_message_has_every_language() {
+        let table: std::collections::HashMap<_, _> = all_translations().copied().collect();
+        for english in [
+            "Reading text…",
+            "Copied",
+            "No text found",
+            "Couldn't capture the selection. Try again.",
+            "Couldn't read text. Try again.",
+            "Reading text took too long. Try again.",
+            "Clipboard changed. Copy text again to copy the recognized text.",
+            "Couldn't copy text. Try again.",
+            "Text recognition is busy. Try again.",
+            "Text copy cancelled.",
+        ] {
+            assert_every_language(&table, english);
+        }
+    }
+
+    /// HUD status and error notices are looked up through `HudError::message_key`
+    /// constants in `screenshots/hud/state.rs`, `screenshots/hud_audio/model.rs`,
+    /// and the HUD host, which are not literals at a `tr` call.
+    #[test]
+    fn every_hud_error_has_every_language() {
+        let table: std::collections::HashMap<_, _> = all_translations().copied().collect();
+        for english in [
+            "No microphone is selected",
+            "The microphone couldn't start",
+            "The microphone disconnected",
+            "The microphone format changed",
+            "Computer audio couldn't start",
+            "Computer audio stopped",
+            "The audio format changed",
+            "The audio couldn't be saved",
+            "The recording input is busy",
+            "The recording input did not respond",
+            "The recording input stopped",
+            "That input is not audio",
+            "Choose a valid area to record",
+            "Choose a valid window to record",
+            "The display is not available to record",
+            "The previous selection is no longer available",
+            "The camera is not available",
+            "The camera disconnected",
+            "Camera access denied",
+            "System audio is not available",
+            "The recording did not respond",
+            "Using another microphone",
+            "Using another camera",
+            "Using another audio source",
+            "Could not update recording controls",
+        ] {
+            assert_every_language(&table, english);
+        }
+    }
+
+    /// The recording HUD's camera controls, frame names, and notices,
+    /// including names returned through `HudCameraFrame::name` and copy
+    /// constants rather than direct `tr` literals.
+    #[test]
+    fn every_camera_hud_string_has_every_language() {
+        let table: std::collections::HashMap<_, _> = all_translations().copied().collect();
+        for english in [
+            "Camera",
+            "Choose camera",
+            "Camera frame",
+            "Circle",
+            "Square",
+            "Portrait",
+            "Default camera",
+            "Turn camera on",
+            "Turn camera off",
+            "Camera unavailable",
+            "Camera off",
+            "Camera access denied",
+            "The camera disconnected",
+            "The camera is not available",
+            "Camera: {}",
+            "Applies to the camera overlay. Its size adapts to the selected area.",
+        ] {
+            assert_every_language(&table, english);
+        }
+    }
+
+    /// The recording editor's layer switches translate each layer's title
+    /// through `Layer::title`, which is not a literal at the call.
+    #[test]
+    fn every_recording_layer_has_every_language() {
+        let table: std::collections::HashMap<_, _> = all_translations().copied().collect();
+        for english in ["Camera", "Drawing", "Clicks", "Shortcuts"] {
             assert_every_language(&table, english);
         }
     }
